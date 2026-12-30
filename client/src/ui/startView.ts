@@ -18,9 +18,10 @@ export function startView(status: GameStatus | null): StartView {
     case 'lobby':
       return { line: n ? `${players(n)} in the lobby.` : 'Nobody is here yet. You can play alone.', play: 'Play' }
     case 'countdown':
-      return { line: `${players(n)} in the lobby. The round is about to start.`, play: 'Play' }
+      return { line: n ? `${players(n)} in the lobby. The round is about to start.` : 'A round is about to start.', play: 'Play' }
     case 'round': {
-      const line = `Round in progress: ${n} playing.`
+      // Nobody, when all have just lost their connection: their places are kept for some seconds.
+      const line = n ? `Round in progress: ${n} playing.` : 'Round in progress, with nobody in it right now.'
       return status.joinable ? { line: `${line} New players can still join.`, play: 'Join round' } : { line: `${line} You’ll watch until the next one.`, play: 'Watch' }
     }
     case 'results':

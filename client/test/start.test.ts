@@ -79,6 +79,8 @@ describe('what the page makes of it', () => {
     [{ ...LOBBY, phase: 'countdown' }, '2 players in the lobby. The round is about to start.', 'Play'],
     [{ ...LOBBY, phase: 'round', players: 3, free: 1 }, 'Round in progress: 3 playing. New players can still join.', 'Join round'],
     [{ ...LOBBY, phase: 'round', joinable: false }, 'Round in progress: 2 playing. You’ll watch until the next one.', 'Watch'],
+    [{ ...LOBBY, phase: 'round', players: 0 }, 'Round in progress, with nobody in it right now. New players can still join.', 'Join round'],
+    [{ ...LOBBY, phase: 'countdown', players: 0 }, 'A round is about to start.', 'Play'],
     [{ ...LOBBY, phase: 'results', joinable: false }, 'A round has just ended. The next one starts soon.', 'Play'],
     [{ ...LOBBY, phase: 'round', players: 4, free: 0, joinable: false }, 'Full: all 4 seats are taken.', 'Wait for a seat'],
     // One of them has lost the connection, and the seat is kept.
