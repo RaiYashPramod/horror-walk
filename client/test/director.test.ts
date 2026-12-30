@@ -114,10 +114,17 @@ describe('screenFor', () => {
   it('puts a broken connection before everything else', () => {
     const scene = { kind: 'caught', since: -3000, secondsLeft: null } as const
     expect(at({ scene, status: 'reconnecting' }).kind).toBe('reconnecting')
-    expect(at({ status: 'closed', closeReason: 'takenOver' })).toEqual({ kind: 'rejected', text: 'Playing in another tab', action: 'Play here', over: true })
-    expect(at({ status: 'rejected', rejectReason: 1 })).toEqual({ kind: 'rejected', text: 'Lobby is full', action: 'Try again' })
-    expect(at({ status: 'rejected' })).toEqual({ kind: 'rejected', text: 'Version mismatch — refresh' })
+    expect(at({ status: 'closed', closeReason: 'takenOver' })).toEqual({ kind: 'rejected', text: 'Playing in another tab', note: 'If you play here, the other tab stops.', action: 'Play here', over: true })
+    expect(at({ status: 'rejected', rejectReason: 1 })).toMatchObject({ kind: 'rejected', text: 'The game is full.', action: 'Check now' })
+    expect(at({ status: 'rejected' })).toMatchObject({ kind: 'rejected', text: 'This page is out of date.', action: 'Reload the page', over: true })
     expect(at({ joined: false }).kind).toBe('connecting')
+  })
+
+  it('puts the start page behind the words only until there has been a picture', () => {
+    for (const over of [{ joined: false }, { entered: false }, { status: 'reconnecting' }] as Partial<Situation>[]) {
+      expect(at({ ...over, fresh: true })).toMatchObject({ front: true })
+      expect(at({ ...over, fresh: false })).not.toHaveProperty('front')
+    }
   })
 
   it('waits for the maze, and says so when it is of no use', () => {

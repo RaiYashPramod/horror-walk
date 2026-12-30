@@ -96,6 +96,8 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'], now: 0 })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   localStorage.setItem('mall-name', 'ana')
+  // As after a reload in the middle of the game, which asks nothing.
+  sessionStorage.setItem('mall-playing', '1')
   sampled = 0
   input.active = false
   entered.length = 0
@@ -644,6 +646,114 @@ describe.each([['at a desk', false], ['on a phone', true]])('entering before the
     expect(veil()).toBeNull()
     catchMe()
     expect(scene).toHaveBeenCalledOnce()
+  })
+})
+
+describe('the start page', () => {
+  const veil = () => document.getElementById('enter-prompt')
+  const page = () => document.getElementById('start')
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+  }
+  /** As in a new tab, up to the page. What it returns presses Play after so long. */
+  const visit = async () => {
+    game.dispose()
+    sessionStorage.removeItem('mall-playing')
+    input.active = false
+    entered.length = 0
+    tick = 0
+    net.link = null
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ phase: 'round', players: 1, seats: 4, free: 3, joinable: true }) })))
+    const starting = startOnline({ canvas: document.createElement('canvas'), createInput: () => input })
+    await settle()
+    return async (ms: number) => {
+      vi.advanceTimersByTime(ms)
+      document.querySelector('#start form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+      game = await starting
+    }
+  }
+  const comeIn = () => {
+    welcome()
+    sendMap(map)
+    frame()
+    snap()
+    frame()
+  }
+  const enter = () => {
+    input.active = true
+    for (const tellIt of entered) tellIt(true)
+    frame()
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('comes first for whoever is new to this tab, known name or not, and joins nothing before Play', async () => {
+    const play = await visit()
+    expect(page()!.querySelector('input')!.value).toBe('ana')
+    expect(page()!.querySelector('.status')!.textContent).toBe('Round in progress: 1 playing. New players can still join.')
+    expect([net.link, veil()]).toEqual([null, null])
+    await play(1000)
+    expect(page()).toBeNull()
+    expect(document.querySelector('.screen')!.textContent).toContain('Connecting…')
+    expect(net.link).not.toBeNull()
+  })
+
+  it('leaves the veil only the click, which counts as ever once that could be read', async () => {
+    const scene = vi.spyOn(CatchScene.prototype, 'start')
+    const catchMe = () => {
+      tell({ t: 'event', ev: { kind: 'caught', player: 0 } })
+      snap(PF_CAUGHT | PF_CONNECTED)
+      frame()
+    }
+    const play = await visit()
+    await play(1000)
+    comeIn()
+    expect(veil()).not.toBeNull()
+    expect(veil()!.querySelector('input')).toBeNull()
+    expect(veil()!.textContent).not.toContain('Contains')
+    // Not entered yet, so shown nothing.
+    catchMe()
+    expect(scene).not.toHaveBeenCalled()
+  })
+
+  it('has the veil warn whoever was through too soon to have read it', async () => {
+    const play = await visit()
+    await play(100)
+    comeIn()
+    expect(veil()!.textContent).toContain('Contains flashing lights, loud sounds and blood.')
+  })
+
+  it('stays away on a reload in the middle of the game, and is back once they have left', async () => {
+    const play = await visit()
+    await play(1000)
+    expect(sessionStorage.getItem('mall-playing')).toBeNull()
+    comeIn()
+    enter()
+    expect(sessionStorage.getItem('mall-playing')).toBe('1')
+    askPause()
+    const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('#pause button')].find((b) => b.textContent === text)!
+    button('Leave game').click()
+    button('Yes').click()
+    expect(sessionStorage.getItem('mall-playing')).toBeNull()
+  })
+
+  it('asks for the microphone with the click on Play, and not if voice is off', async () => {
+    const getUserMedia = vi.fn(() => new Promise(() => {}))
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+    try {
+      let play = await visit()
+      expect(getUserMedia).not.toHaveBeenCalled()
+      await play(1000)
+      expect(getUserMedia).toHaveBeenCalledOnce()
+      play = await visit()
+      document.querySelector<HTMLInputElement>('#start .voice-row input')!.click()
+      await play(1000)
+      comeIn()
+      enter()
+      expect(getUserMedia).toHaveBeenCalledOnce()
+    } finally {
+      settings.mic = true
+      Reflect.deleteProperty(navigator, 'mediaDevices')
+    }
   })
 })
 

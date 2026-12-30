@@ -7,15 +7,15 @@ import { MallMap } from './sim/map'
 import { showError } from './ui/overlay'
 
 /** Touch controls on phones and tablets, keyboard and mouse otherwise. `?touch=1` forces the former. */
-export function pickInput(root: HTMLElement, canvas: HTMLElement, query: string): InputSource {
-  const touch =
-    new URLSearchParams(query).get('touch') === '1' ||
-    isTouchDevice({
-      maxTouchPoints: navigator.maxTouchPoints,
-      coarse: window.matchMedia?.('(pointer: coarse)').matches ?? false,
-    })
-  return touch ? new TouchInput(root) : new DesktopInput(canvas)
-}
+const picksTouch = (query: string): boolean =>
+  new URLSearchParams(query).get('touch') === '1' ||
+  isTouchDevice({
+    maxTouchPoints: navigator.maxTouchPoints,
+    coarse: window.matchMedia?.('(pointer: coarse)').matches ?? false,
+  })
+
+export const pickInput = (root: HTMLElement, canvas: HTMLElement, query: string): InputSource =>
+  picksTouch(query) ? new TouchInput(root) : new DesktopInput(canvas)
 
 /** The mazes that `?maze=` can choose from for a walk without a server. */
 const sample11 = (): Promise<{ default: unknown }> => import('@shared/map/maze-11.json')
@@ -39,7 +39,7 @@ async function startGame(app: HTMLElement): Promise<void> {
   // `?offline=1`: a walk through an empty maze, with the debug keys.
   if (new URLSearchParams(location.search).get('offline') === '1') {
     await startOffline({ map: await sampleMaze(location.search), canvas, createInput })
-  } else await startOnline({ canvas, createInput })
+  } else await startOnline({ canvas, createInput, touch: picksTouch(location.search) })
 }
 
 export async function boot(app: HTMLElement, start: (app: HTMLElement) => Promise<void> | void = startGame): Promise<void> {
@@ -54,7 +54,11 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // Absent under test, where `boot` is called directly.
 const app = document.getElementById('app')
-if (app && new URLSearchParams(location.search).get('huddemo') === '1') {
+const asks = (demo: string) => new URLSearchParams(location.search).get(demo) === '1'
+if (app && asks('startdemo')) {
+  // `?startdemo=1`: every state of the start page, without a server.
+  void import('./ui/startDemo').then(({ startStartDemo }) => startStartDemo(app, picksTouch(location.search)))
+} else if (app && asks('huddemo')) {
   // `?huddemo=1`: every state of the HUD, with neither a server nor a mall.
   void import('./ui/hudDemo').then(({ startHudDemo }) => startHudDemo(app, (canvas) => pickInput(app, canvas, location.search)))
 } else if (app) void boot(app)

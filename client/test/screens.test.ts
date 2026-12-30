@@ -23,8 +23,11 @@ const cases: [Screen, string][] = [
   [{ kind: 'entering' }, 'Entering…'],
   [{ kind: 'reconnecting' }, 'Reconnecting…'],
   [{ kind: 'reconnecting', text: 'Could not load the maze. Reconnecting…' }, 'Could not load the maze. Reconnecting…'],
-  [{ kind: 'rejected', text: 'Playing in another tab' }, 'Playing in another tab'],
-  [{ kind: 'rejected', text: 'Lobby is full', action: 'Try again' }, 'Lobby is fullTry again'],
+  [{ kind: 'rejected', text: 'Playing in another tab' }, 'Horror WalkPlaying in another tab'],
+  [{ kind: 'rejected', text: 'The game is full.', note: 'Wait.', action: 'Check now' }, 'Horror WalkThe game is full.Wait.Check now'],
+  [{ kind: 'connecting', front: true }, 'Horror WalkConnecting…This is taking longer than usual. Still trying.'],
+  [{ kind: 'entering', front: true }, 'Horror WalkEntering the mall…This is taking longer than usual. Still trying.'],
+  [{ kind: 'reconnecting', front: true }, 'Horror WalkCan’t reach the game.Check your connection. Trying again every few seconds.Reload the page'],
 ]
 
 describe('Screens', () => {
@@ -114,17 +117,28 @@ describe('Screens', () => {
     document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
     await answer
     expect(modalTaken()).toBe(false)
-    void screens.askName('ana')
+    void screens.askName('ana', 'Save', 'Later.')
     screens.dispose()
     expect(modalTaken()).toBe(false)
   })
 
-  it('asks for a name', async () => {
-    const answer = screens.askName('Player').then(({ typed }) => typed)
+  it('reloads for a server out of reach only by the button', () => {
+    screens.onAction = vi.fn()
+    screens.show({ kind: 'reconnecting', front: true })
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }))
+    ;(visible()[0] as HTMLElement).click()
+    expect(screens.onAction).not.toHaveBeenCalled()
+    document.querySelector<HTMLElement>('.screen button')!.click()
+    expect(screens.onAction).toHaveBeenCalledOnce()
+  })
+
+  it('asks for a name on the start page', async () => {
+    const answer = screens.askStart({ name: 'Player', touch: false }).then(({ typed }) => typed)
+    expect(modalTaken()).toBe(true)
     const input = document.querySelector('input')!
-    // Nobody presses Join without having been told.
-    expect(document.querySelector('form p')!.textContent).toBe('Contains flashing lights, loud sounds and blood.')
-    const calm = document.querySelector<HTMLInputElement>('form [role="switch"]')!
+    // Nobody presses Play without having been told.
+    expect(document.querySelector('#start .before p')!.textContent).toBe('Contains flashing lights, loud sounds and blood.')
+    const calm = document.querySelector<HTMLInputElement>('#start [role="switch"]')!
     calm.click()
     expect([calm.checked, settings.reduceIntensity]).toEqual([true, true])
     expect(input.value).toBe('Player')
@@ -132,6 +146,7 @@ describe('Screens', () => {
     document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
     expect(await answer).toBe('ana')
     expect(document.querySelector('form')).toBeNull()
+    expect(modalTaken()).toBe(false)
   })
 })
 
@@ -160,6 +175,17 @@ describe('the way in', () => {
     expect(document.getElementById('enter-prompt')).toBe(prompt)
     setEnterPrompt(false)
     expect(document.getElementById('enter-prompt')).toBeNull()
+  })
+})
+
+describe('the way in after the start page', () => {
+  afterEach(() => setEnterPrompt(false))
+
+  it('repeats neither the warning nor the keys', () => {
+    setEnterPrompt(true, 'Click to enter\nEsc for the menu', true, true)
+    const prompt = document.getElementById('enter-prompt')!
+    expect([...prompt.querySelectorAll('div')].map((d) => d.textContent)).toEqual(['Click to enter'])
+    expect(prompt.querySelector('input')).toBeNull()
   })
 })
 

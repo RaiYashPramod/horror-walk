@@ -9,10 +9,10 @@ export const BUDGET = 500_000;
 const LOADERS = [/^assets\/GLTFLoader-[^/]+\.js$/, /^assets\/DRACOLoader-[^/]+\.js$/, /^assets\/draco\/draco_wasm_wrapper\.js$/];
 const WASM = /^assets\/draco\/draco_decoder\.wasm$/;
 /**
- * Scripts that a normal game never asks for: the HUD's demo, the sample mazes of `?offline=1`, and the decoder for
+ * Scripts that a normal game never asks for: the demos of the HUD and the start page, the sample mazes of `?offline=1`, and the decoder for
  * browsers without WebAssembly, which cannot run the game.
  */
-const NOT_REQUESTED = [/^assets\/hudDemo-[^/]+\.js$/, /^assets\/maze-(9|11|13)-[^/]+\.js$/, /^assets\/draco\/draco_decoder\.js$/];
+const NOT_REQUESTED = [/^assets\/(hud|start)Demo-[^/]+\.js$/, /^assets\/maze-(9|11|13)-[^/]+\.js$/, /^assets\/draco\/draco_decoder\.js$/];
 /** Copies of the decoder that Vite makes unless told not to, and which nobody asks for. */
 const DEAD = /^assets\/draco_[^/]+$/;
 

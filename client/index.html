@@ -8,10 +8,14 @@
       html, body { margin: 0; height: 100%; background: #05090a; color: #8fa6a4; font: 14px/1.5 system-ui, sans-serif; }
       body { overscroll-behavior: none; }
       #app { padding: 16px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+      /* What there is to see until the script has come. */
+      #boot { position: fixed; inset: 0; margin: 0; display: grid; place-content: center; animation: boot 1ms 600ms both; }
+      @keyframes boot { from { visibility: hidden; } }
     </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app"><p id="boot">Loading…</p></div>
+    <noscript>Horror Walk needs JavaScript. Turn it on and reload the page.</noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

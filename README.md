@@ -21,7 +21,7 @@ It runs on desktop and phone browsers, with nothing to install for the players.
 | ![A gaunt face with glowing eyes and long teeth](docs/images/catch.png) | ![The game on a small screen with touch buttons](docs/images/phone.png) |
 | Caught | A phone-sized screen, with touch controls |
 | ![A dark screen that says Click to enter, with the Reduce intensity switch](docs/images/enter.png) | |
-| The first thing you see | |
+| Back in the game after a reload | |
 
 ## Play it locally
 

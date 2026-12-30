@@ -200,29 +200,35 @@ export interface Situation {
   outcome: Outcome
   countdown: number
   names: string[]
+  /** Until this page has once shown the game: there is no picture to say anything over. */
+  fresh?: boolean
   results: { rows: ResultView[]; teamScore: number } | null
   touch: boolean
   /** Whether there is anybody else whom a spectator could turn to. */
   choice: boolean
 }
 
-const REJECT_FULL = 1
+export const REJECT_FULL = 1
 /** How long a full lobby is left alone before asking again. */
 const FULL_RETRY_MS = 10_000
-const REJECTED: Record<number, string> = { [REJECT_FULL]: 'Lobby is full', 2: 'Version mismatch — refresh', 3: 'The server did not understand this page — refresh' }
+const RELOAD = { note: 'Reload it to go on.', action: 'Reload the page', over: true } as const
+const REFUSED: Screen = { kind: 'rejected', text: 'The server refused to let you in.', ...RELOAD, note: 'Reload the page to try again.' }
+const REJECTED: Record<number, Screen> = {
+  [REJECT_FULL]: { kind: 'rejected', text: 'The game is full.', note: 'You go in as soon as a seat is free. Checking every 10 seconds.', action: 'Check now' },
+  2: { kind: 'rejected', text: 'This page is out of date.', ...RELOAD, note: 'Reload it to get the current version of the game.' },
+  3: { kind: 'rejected', text: 'The server did not understand this page.', ...RELOAD },
+}
 
 const BAD_MAP = 'Could not load the maze. Reconnecting…'
 
 /** What to say, in order of urgency. */
 export function screenFor(s: Situation): Screen {
-  if (s.closeReason === 'takenOver') return { kind: 'rejected', text: 'Playing in another tab', action: 'Play here', over: true }
-  if (s.status === 'rejected') {
-    const text = REJECTED[s.rejectReason ?? 2] ?? 'The server refused to let you in'
-    return s.rejectReason === REJECT_FULL ? { kind: 'rejected', text, action: 'Try again' } : { kind: 'rejected', text }
-  }
-  if (s.status === 'reconnecting') return s.badMap ? { kind: 'reconnecting', text: BAD_MAP } : { kind: 'reconnecting' }
-  if (!s.joined) return { kind: 'connecting' }
-  if (!s.entered) return { kind: 'entering' }
+  if (s.closeReason === 'takenOver') return { kind: 'rejected', text: 'Playing in another tab', note: 'If you play here, the other tab stops.', action: 'Play here', over: true }
+  if (s.status === 'rejected') return REJECTED[s.rejectReason ?? 2] ?? REFUSED
+  const front = s.fresh ? { front: true as const } : {}
+  if (s.status === 'reconnecting') return s.badMap ? { kind: 'reconnecting', text: BAD_MAP, ...front } : { kind: 'reconnecting', ...front }
+  if (!s.joined) return { kind: 'connecting', ...front }
+  if (!s.entered) return { kind: 'entering', ...front }
   if (s.scene) {
     if (s.scene.kind === 'caught' || !wordsShown(s.now - s.scene.since)) return { kind: 'none' }
     return { kind: 'escaped', secondsLeft: s.scene.secondsLeft }

@@ -42,6 +42,17 @@ export function isTouchDevice(env: { maxTouchPoints: number; coarse: boolean }):
   return env.maxTouchPoints > 0 && env.coarse
 }
 
+/** Turns the picture for a phone that does not turn it by itself. Only possible in fullscreen, and not on iPhones. */
+export async function turnScreen(): Promise<void> {
+  try {
+    await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
+    const orientation = window.screen.orientation as (ScreenOrientation & { lock?(to: 'landscape'): Promise<void> }) | undefined
+    await orientation?.lock?.('landscape')
+  } catch {
+    // Refused. The panel stays, and says what else to do.
+  }
+}
+
 /** Floating move stick on the left, look drag on the right, buttons bottom-right. */
 export class TouchInput implements InputSource {
   readonly enterPrompt = 'Tap to enter'
@@ -381,18 +392,7 @@ export class TouchInput implements InputSource {
 
   /** Not while they are held: it would take the taps. */
   private askToTurn(): void {
-    setRotatePrompt(this.portrait && !this.struggling, () => void this.turnScreen())
-  }
-
-  /** Turns the picture for a phone that does not turn it by itself. Only possible in fullscreen, and not on iPhones. */
-  private async turnScreen(): Promise<void> {
-    try {
-      await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
-      const orientation = window.screen.orientation as (ScreenOrientation & { lock?(to: 'landscape'): Promise<void> }) | undefined
-      await orientation?.lock?.('landscape')
-    } catch {
-      // Refused. The panel stays, and says what else to do.
-    }
+    setRotatePrompt(this.portrait && !this.struggling, () => void turnScreen())
   }
 
   private enter(): void {

@@ -1,6 +1,6 @@
 /**
  * `?huddemo=1`: the HUD over a dark placeholder, in every state, one after another. The keys 1–9 choose one and stay
- * there, 0 is the first screen; so does `&state=`. Add `&touch=1` for the phone's controls.
+ * there, 0 asks for another name; so does `&state=`. Add `&touch=1` for the phone's controls.
  */
 import { PlayerHud } from '../game/playerHud'
 import type { InputSource } from '../input/source'
@@ -129,7 +129,7 @@ export function startHudDemo(app: HTMLElement, createInput: (canvas: HTMLElement
     if (key === '0') {
       closeForm()
       hud.pause.close()
-      void screens.askName('Player-042')
+      void screens.askName('Player-042', 'Save', 'Others see it the next time you connect.')
       return
     }
     closeForm()
