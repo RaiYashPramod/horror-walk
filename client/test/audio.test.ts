@@ -14,7 +14,7 @@ import { PF_ALIVE, type PlayerSnap } from '../src/net/codec'
 import { FakeContext, type FakeNode } from './fakeAudio'
 
 const FRAME = 1000 / 60
-const SHOTS: OneShot[] = ['breaker', 'escaped', 'lightsFail', 'countdown', 'shutter', 'catchSting', 'catchStingSoft', 'catchOver', 'catchFar', 'catchFarSoft', 'catchFarOver']
+const SHOTS: OneShot[] = ['breaker', 'escaped', 'lightsFail', 'countdown', 'shutter', 'catchSting', 'catchStingSoft', 'catchOver', 'catchFar', 'catchFarSoft', 'catchFarOver', 'grab', 'grabSoft', 'strain', 'strainSoft', 'shove', 'shoveSoft']
 
 const walker = (over: Partial<Walker> = {}): Walker => ({ pos: { x: 0, z: 0 }, moving: false, sprinting: false, crouched: false, ...over })
 const scene = (over: Partial<AudioView> = {}): AudioView => ({ me: walker(), others: [], entity: null, lightStage: 0, ...over })
@@ -239,6 +239,25 @@ describe('AudioEngine', () => {
     expect(entityStepMs(99)).toBe(0)
   })
 
+  it('says once when a charge begins and once when it runs out of breath, and wheezes until it has that back', async () => {
+    const { run, played } = await engine()
+    const it_ = (state: number) => scene({ entity: { pos: { x: 8, z: 3 }, state, moving: true, hunting: true } })
+    const heard = () => [S.CHARGE, S.SPENT, S.WHEEZE].map(played)
+    run(60, it_(1))
+    expect(heard()).toEqual([0, 0, 0])
+    run(240, it_(3))
+    expect(heard()).toEqual([1, 0, 0])
+    run(300, it_(6))
+    expect(heard().slice(0, 2)).toEqual([1, 1])
+    expect(played(S.WHEEZE)).toBeGreaterThanOrEqual(2)
+    run(60, it_(3))
+    expect(heard().slice(0, 2)).toEqual([2, 1])
+    // Come upon in the middle of it, it is a warning too.
+    run(10, scene())
+    run(10, it_(3))
+    expect(played(S.CHARGE)).toBe(3)
+  })
+
   it('has no heartbeat for someone who is only watching', async () => {
     const { run, played } = await engine()
     run(120, scene({ me: null, entity: { pos: { x: 3, z: 3 }, state: 3, moving: true, hunting: true } }))
@@ -387,7 +406,7 @@ describe('buffers', () => {
 })
 
 describe('AudioScene', () => {
-  const snap = (id: number, x: number): PlayerSnap => ({ id, flags: PF_ALIVE, floor: 0, x, z: 0, yaw: 0, pitch: 0 })
+  const snap = (id: number, x: number): PlayerSnap => ({ id, flags: PF_ALIVE, floor: 0, x, z: 0, yaw: 0, pitch: 0, grabs: 0, struggle: 0, struggleLeft: 0 })
 
   it('knows who walks from where they are, and leaves out the player', () => {
     const s = new AudioScene()

@@ -1,8 +1,8 @@
 import { settings } from '../game/settings'
-import { BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT, type Input } from '../sim/types'
+import { BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT, BTN_STRUGGLE, type Input } from '../sim/types'
 import { createTouchLayer, setRotatePrompt, STICK_RADIUS, type TouchLayer } from '../ui/overlay'
 import { MAP_LARGE } from '../ui/layout'
-import { Look, Press, type InputSource } from './source'
+import { Look, Mash, Press, type InputSource } from './source'
 
 /** The left part of the screen belongs to the move stick, the rest to looking. */
 const STICK_ZONE = 0.4
@@ -56,6 +56,9 @@ export class TouchInput implements InputSource {
   private readonly pointers = new Map<number, Pointer>()
   readonly look = new Look()
   private readonly interact = new Press()
+  private readonly mash = new Mash()
+  private struggling = false
+  private readonly struggleListeners: (() => void)[] = []
   private entered = false
   private portrait = false
   private paused = false
@@ -150,6 +153,22 @@ export class TouchInput implements InputSource {
     this.ui.map.style.display = shown ? 'flex' : 'none'
   }
 
+  /** Every button goes. The whole screen is the target then: whoever misses the ring by a little is still hammering. */
+  setStruggling(on: boolean): void {
+    this.struggling = on
+    this.mash.clear()
+    this.ui.controls.classList.toggle('struggling', on)
+    if (!on) return
+    this.releaseAll()
+    this.setMap(false)
+    // They are on their feet, and will want to run.
+    this.setToggle(this.ui.crouch, (this.crouch = false))
+  }
+
+  onStruggle(cb: () => void): void {
+    this.struggleListeners.push(cb)
+  }
+
   /** Nothing to do: the player never left. */
   resume(): void {}
 
@@ -164,6 +183,7 @@ export class TouchInput implements InputSource {
   sample(seq: number, viewTick = 0): Input {
     let buttons = this.flashlight ? BTN_FLASH : 0
     if (this.portrait) return this.look.input(seq, viewTick, 0, 0, 0)
+    if (this.struggling) return this.look.input(seq, viewTick, 0, 0, buttons | (this.mash.take() ? BTN_STRUGGLE : 0))
     if (this.crouch) buttons |= BTN_CROUCH
     if (this.sprinting) buttons |= BTN_SPRINT
     if (this.interact.take()) buttons |= BTN_INTERACT
@@ -213,6 +233,11 @@ export class TouchInput implements InputSource {
   private down(e: PointerEvent): void {
     e.preventDefault()
     if (this.portrait || this.paused || this.pointers.has(e.pointerId)) return
+    if (this.struggling && this.entered) {
+      this.mash.press()
+      for (const cb of this.struggleListeners) cb()
+      return
+    }
     const role = this.entered ? this.roleAt(e) : 'enter'
     for (const p of this.pointers.values()) if (p.role === role) return
     const { clientX: x, clientY: y } = e

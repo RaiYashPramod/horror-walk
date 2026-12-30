@@ -162,7 +162,7 @@ const TOUCH_CSS = `
 #touch-controls [data-role="map"]:not(.on) svg { visibility: hidden; }
 #touch-controls [data-role] { transition: opacity 150ms ease-out; }
 #touch-controls.paused [data-role] { opacity: 0; visibility: hidden; transition: opacity 150ms ease-out, visibility 0s 150ms; }
-#touch-controls.staged [data-role] { visibility: hidden; }
+#touch-controls.staged [data-role], #touch-controls.struggling [data-role] { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { #touch-controls [data-role], #touch-controls.paused [data-role] { transition: none; } }
 #touch-controls button:focus-visible { outline: 2px solid ${INK}; outline-offset: 2px; }
 ${rule('[data-role="flash"]', 'flash')}

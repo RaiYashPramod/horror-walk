@@ -21,6 +21,13 @@ export interface InputSource {
   onUnpause(cb: () => void): void
   /** Whether there is a mini-map to enlarge. Without one it is no longer large either. */
   setMapShown(shown: boolean): void
+  /**
+   * While the player is held nothing moves them or the view, and `sample` reports each press of what they are to hammer
+   * on, even while they have not come back from the menu.
+   */
+  setStruggling(on: boolean): void
+  /** Each such press, as it happens. */
+  onStruggle(cb: () => void): void
   /** Lets the player back in, as part of the click or key press that closed the pause menu. */
   resume(): void
   /** Undoes the player's entering, for when it came too early. They have to do it once more, and no menu opens. */
@@ -62,6 +69,31 @@ export class Look {
   private set(yaw: number, pitch: number): void {
     this.yaw = ((yaw % TURN) + TURN) % TURN
     this.pitch = Math.min(Math.max(pitch, -PITCH_LIMIT), PITCH_LIMIT)
+  }
+}
+
+/** Presses waiting to be sampled. More than this are not worth the delay. */
+const MASH_MAX = 3
+
+/** Turns quick presses into a button that is down for one sample and up for the next, so that each is seen as one. */
+export class Mash {
+  private owed = 0
+  private down = false
+
+  press(): void {
+    this.owed = Math.min(this.owed + 1, MASH_MAX)
+  }
+
+  clear(): void {
+    this.owed = 0
+    this.down = false
+  }
+
+  /** Whether the button is down in this sample. */
+  take(): boolean {
+    this.down = !this.down && this.owed > 0
+    if (this.down) this.owed--
+    return this.down
   }
 }
 

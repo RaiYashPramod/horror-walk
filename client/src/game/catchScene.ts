@@ -215,6 +215,30 @@ export function catchPose(tMs: number, start: CatchStart, soft: boolean, out: Ca
   return out
 }
 
+/** Where in the first beat it stays while it has hold of somebody, and by how much it goes back and forth about that. */
+const HOLD_AT = 235
+const HOLD_SWING = 45
+const HOLD_SWING_MS = 170
+/** Further off than when it kills: they have to see what they are doing. */
+const HOLD_BACK = FACE_AWAY * (1 / SOFT_SCALE - 1)
+
+/**
+ * It has hold of the player, who may yet break free: the first beat of the catch, held for as long as that takes. `gone`
+ * is 0..1 of their time, and `kick` 1 as they press and 0 again soon after. The softer form neither shakes nor is kicked.
+ */
+export function holdPose(tMs: number, gone: number, kick: number, start: CatchStart, soft: boolean, out: CatchPose): CatchPose {
+  const t = tMs < HOLD_AT ? tMs : HOLD_AT + HOLD_SWING * Math.sin((tMs - HOLD_AT) / (soft ? 3 * HOLD_SWING_MS : HOLD_SWING_MS))
+  catchPose(t, start, soft, out)
+  if (!soft) {
+    shift(out.camPos, start.yaw + Math.PI, HOLD_BACK - 0.05 * kick, 0.012 * Math.sin(tMs / 310))
+    out.camPos.y += 0.014 * kick
+    out.roll += 0.04 * Math.sin(tMs / 420) + 0.03 * kick
+  }
+  out.black = soft ? 1 - along(tMs, 0, FADE_MS) : 0
+  out.vignette = mix(0.25, 0.9, clamp01(gone))
+  return out
+}
+
 /** How far ahead of the player on the floor it has got by the end, and at what angle to their view it goes. */
 const GOES_TO = 1.7
 const GOES_ASIDE = 0.34

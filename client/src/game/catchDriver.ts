@@ -7,7 +7,7 @@ import type { MallLights } from '../render/lights'
 import type { Post } from '../render/post'
 import type { EntitySnap } from '../net/codec'
 import { setVignette } from '../ui/overlay'
-import { aim, CATCH_MS, catchPose, newPose, openSide, roomiest, type CatchStart } from './catchScene'
+import { aim, CATCH_MS, catchPose, holdPose, newPose, openSide, roomiest, type CatchStart } from './catchScene'
 import { settings } from './settings'
 
 export interface Stagehands {
@@ -43,6 +43,8 @@ const HITCH_MS = 100
 const GRACE_MS = 1000
 /** How far the camera is behind the face it follows. */
 const LAG_MS = 45
+/** How soon a press is over in the picture. */
+const KICK_MS = 80
 /** The state in which it walks off. */
 const WANDERS = 1
 
@@ -69,6 +71,9 @@ export class CatchScene {
   private last = 0
   private soft = false
   private playing = false
+  /** It has hold of somebody, and what follows is not known yet. */
+  private holding = false
+  private kick = 0
   private fresh = false
   /** How many frames of it have been set up, and by how much its clock has been put back. */
   private frames = 0
@@ -112,16 +117,61 @@ export class CatchScene {
    * no longer staged ends at once. `after` is called once, whatever ends the scene.
    */
   cue(since: number | null, from: () => Caught, after: () => void): void {
-    if (since === null) this.end()
+    if (since === null) this.finish()
     else if (since !== this.cued) {
       this.cued = since
       this.start(from(), after)
     }
   }
 
+  /** Whether it has hold of the player on the screen, or of whom they watch. */
+  get held(): boolean {
+    return this.holding
+  }
+
+  /** It takes hold. The same picture as the catch begins with, but it stays there until `letGo`, or until they are caught. */
+  hold(from: Caught): void {
+    if (this.playing || this.holding) return
+    this.soft = settings.reduceIntensity
+    this.on.play(this.soft ? 'grabSoft' : 'grab')
+    this.from = this.last = this.clock()
+    this.holding = this.fresh = true
+    this.kick = 0
+    this.compose(from)
+  }
+
+  /** They have pressed. */
+  strain(): void {
+    this.kick = 1
+    this.on.play(settings.reduceIntensity ? 'strainSoft' : 'strain')
+  }
+
+  /** It no longer has hold of them. Puts everything back. */
+  letGo(): void {
+    if (!this.holding) return
+    this.holding = false
+    this.restore()
+  }
+
+  /** Sets up this frame while it holds somebody, `gone` 0..1 of whose time is over. */
+  holdFrame(gone: number): void {
+    if (!this.holding) return
+    const now = this.clock()
+    const dt = now - this.last
+    this.kick *= Math.exp(-dt / KICK_MS)
+    holdPose(now - this.from, gone, this.kick, this.origin, this.soft, this.pose)
+    this.poseGhost(dt)
+    this.last = now
+    this.placeCamera()
+    this.light()
+    setVignette(this.pose.vignette, false)
+    this.on.setBlack(this.pose.black)
+  }
+
   /** While one scene plays, another does not start. */
-  start({ eye, yaw, ghost }: Caught, after: () => void): void {
+  start(caught: Caught, after: () => void): void {
     if (this.playing) return
+    this.letGo()
     // The sound first: it can bear waiting least, and the picture then counts from the same instant.
     this.soft = settings.reduceIntensity
     this.on.play(this.soft ? 'catchStingSoft' : 'catchSting')
@@ -129,7 +179,13 @@ export class CatchScene {
     this.playing = this.fresh = true
     this.frames = this.grace = 0
     this.after = after
+    this.compose(caught)
+    this.pickLens()
+    if (!this.soft) this.canvas.prepare()
+  }
 
+  /** Remembers how everything was, and works out where it all goes. */
+  private compose({ eye, yaw, ghost }: Caught): void {
     const { origin, normal } = this
     const { camera, scene, entity } = this.on
     origin.eye.copy(eye)
@@ -142,8 +198,6 @@ export class CatchScene {
     normal.fov = camera.fov
     normal.near = camera.near
     normal.density = (scene.fog as FogExp2 | null)?.density ?? 0
-    this.pickLens()
-    if (!this.soft) this.canvas.prepare()
     entity.closeUp(1)
     this.on.showCover(false)
   }
@@ -174,8 +228,23 @@ export class CatchScene {
 
   /** Ends it, at its time or before. */
   end(): void {
+    this.letGo()
+    this.finish()
+  }
+
+  private finish(): void {
     if (!this.playing) return
     this.playing = false
+    this.lens.show(0, 0)
+    this.floor.hide()
+    this.restore()
+    this.on.play('catchOver')
+    // The next one's blood, now that nobody is waiting for a frame.
+    this.lens.grow(++this.seed)
+    this.after()
+  }
+
+  private restore(): void {
     const { camera, entity, lights, post, scene } = this.on
     camera.fov = this.normal.fov
     camera.near = this.normal.near
@@ -183,18 +252,12 @@ export class CatchScene {
     if (scene.fog) (scene.fog as FogExp2).density = this.normal.density
     lights.setPower(1)
     post.setDark(0)
-    this.lens.show(0, 0)
-    this.floor.hide()
     entity.closeUp(0)
     // It fades in again where it really is.
     entity.vanish()
     setVignette(0)
     this.on.setBlack(0)
     this.on.showCover(true)
-    this.on.play('catchOver')
-    // The next one's blood, now that nobody is waiting for a frame.
-    this.lens.grow(++this.seed)
-    this.after()
   }
 
   dispose(): void {

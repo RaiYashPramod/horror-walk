@@ -67,6 +67,40 @@ describe('stamina', () => {
   })
 })
 
+describe('noise', () => {
+  const lit = (what: string) => [...document.querySelectorAll(`#hud-noise ${what}`)].map((p) => p.classList.contains('on'))
+  const meter = () => [get('hud-metres').textContent, lit('i').filter(Boolean).length, lit('path').filter(Boolean).length, get('hud-noise').classList.contains('loud')]
+
+  it('has a step for each way of moving, its reach in metres, and stands out only where that would wake it', () => {
+    expect(hidden('hud-noise')).toBe(true)
+    const shown = [0, 2, 6, 14, 30].map((noise) => (show({ noise }), meter()))
+    expect(shown).toEqual([['0 m', 0, 0, false], ['2 m', 1, 1, false], ['6 m', 2, 2, false], ['14 m', 3, 3, true], ['30 m', 3, 3, true]])
+    expect(get('hud-noise').getAttribute('aria-label')).toBe('Running: heard from 30 m')
+    show({ noise: null })
+    expect(hidden('hud-noise')).toBe(true)
+  })
+})
+
+describe('being held', () => {
+  it('leaves a mark for every escape there still is, filled', () => {
+    const marks = () => [...get('hud-escapes').children].map((m) => m.className)
+    expect([2, 1, 0].map((escapes) => (show({ escapes }), marks()))).toEqual([['left', 'left'], ['left', ''], ['', '']])
+  })
+
+  it('says who else is, before anything else there is to say, and for as long as they are', () => {
+    const line = () => (hidden('hud-line') ? null : get('hud-line').textContent)
+    hud.roundStarted(0)
+    show({ now: 100 })
+    expect(line()).toBe('Find the breakers. Power the exit.')
+    show({ held: 'Asha' })
+    expect(line()).toBe('Asha is held')
+    show({ now: 60000 })
+    expect(line()).toBe('Asha is held')
+    show({ held: null })
+    expect(line()).toBeNull()
+  })
+})
+
 describe('time and objective', () => {
   const pips = () => [...document.querySelectorAll('#hud-pips i')].map((p) => p.className)
 

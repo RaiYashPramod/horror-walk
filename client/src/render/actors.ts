@@ -4,13 +4,15 @@ import { normalView, positionViewDirection, uv } from 'three/tsl'
 import * as THREE from 'three/webgpu'
 import type { Catch } from '../game/director'
 import { ghostClip, ghostTime, ONLOOK_MS } from '../game/onlookScene'
+import { settings } from '../game/settings'
 import { isPresent } from '../game/state'
-import { MAX_PLAYERS, PF_ALIVE, PF_FLASHLIGHT, type EntitySnap, type PlayerSnap } from '../net/codec'
+import { ENTITY_HOLDING, MAX_PLAYERS, PF_ALIVE, PF_FLASHLIGHT, PF_HELD, type EntitySnap, type PlayerSnap } from '../net/codec'
 import type { Vec2 } from '../sim/types'
 import type { AssetLibrary } from './assets'
 import { Fallen } from './fallen'
 import type { MallLights } from './lights'
-import { EntityFigure, FADE_MS } from './entityFigure'
+import { EntityFigure, FADE_MS, holdTime } from './entityFigure'
+import { Struggler } from './struggler'
 import { CONE_LENGTH, Hands, PlayerFigure } from './playerFigure'
 import { dress, type Model, modelOf, Rig } from './rig'
 import type { TierSettings } from './tiers'
@@ -37,6 +39,7 @@ export class Actors {
   private playerModel: Model | null = null
   private hands: Hands | null = null
   private readonly fallen = Array.from({ length: MAX_PLAYERS }, () => new Fallen())
+  private readonly struggler = new Struggler()
   private catches: readonly Catch[] = []
   /** The catch the entity is acting out, if this client is to see it from outside. */
   private lunge: Catch | null = null
@@ -75,7 +78,7 @@ export class Actors {
   rehearse(ahead: Vec2): void {
     const at = { x: ahead.x, z: ahead.z, yaw: 0, floor: 0 }
     this.entity.update({ ...at, state: 0, feeding: false }, null, 0, FADE_MS)
-    this.setPlayers([{ ...at, id: 0, flags: PF_ALIVE | PF_FLASHLIGHT, pitch: 0 }], 0, null, 0)
+    this.setPlayers([{ ...at, id: 0, flags: PF_ALIVE | PF_FLASHLIGHT, pitch: 0, grabs: 0, struggle: 0, struggleLeft: 0 }], 0, null, 0)
     this.fallen[0]!.torch.set(ahead, 0, 1)
   }
 
@@ -154,8 +157,10 @@ export class Actors {
     this.hands?.update(camera, shown, on, dtMs)
   }
 
-  /** `hidden` is the player whose eyes the camera is in. */
-  setPlayers(players: readonly PlayerSnap[], phase: number, hidden: number | null, dtMs: number): void {
+  /** `hidden` is the player whose eyes the camera is in. `ghost` is what holds whoever is held. */
+  setPlayers(players: readonly PlayerSnap[], phase: number, hidden: number | null, dtMs: number, ghost: Vec2 | null = null): void {
+    const held = this.holds(players)
+    this.struggler.update(held, ghost, this.entity, dtMs, settings.reduceIntensity)
     // They have been drawn once by the second time this is called.
     if (this.tried) while (this.trying.length) this.trying.pop()!.dispose()
     this.tried = true
@@ -165,6 +170,7 @@ export class Actors {
       const down = this.fallen[id]!
       if (!p) figure.leave()
       else if (id !== hidden && down.lying) figure.fall(down, this.playerModel, this.castShadow, dtMs)
+      else if (p === held && ghost && id !== hidden) figure.fall(this.struggler, this.playerModel, this.castShadow, dtMs)
       else if (id === hidden || !isPresent(p.flags, phase)) figure.hide()
       else figure.update(p, this.playerModel, this.castShadow, dtMs)
     }
@@ -172,6 +178,11 @@ export class Actors {
 
   private find(players: readonly PlayerSnap[], id: number): PlayerSnap | null {
     for (let i = 0; i < players.length; i++) if (players[i]!.id === id) return players[i]!
+    return null
+  }
+
+  private holds(players: readonly PlayerSnap[]): PlayerSnap | null {
+    for (let i = 0; i < players.length; i++) if (players[i]!.flags & PF_HELD) return players[i]!
     return null
   }
 
@@ -188,6 +199,11 @@ export class Actors {
       this.moment.at = ghostTime(t)
       this.entity.play(ghostClip(t)!, this.moment)
       this.entity.face(c)
+    } else if (snap?.state === ENTITY_HOLDING) {
+      const held = this.holds(players)
+      this.moment.at = holdTime(timeMs)
+      this.entity.play('kill', this.moment)
+      if (held) this.entity.face(held)
     }
     this.entity.update(snap, best < Infinity ? this.prey : null, timeMs, dtMs)
   }

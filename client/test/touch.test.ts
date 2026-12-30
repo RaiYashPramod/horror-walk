@@ -4,7 +4,7 @@ import { settings } from '../src/game/settings'
 import { DesktopInput } from '../src/input/desktop'
 import { isTouchDevice, TouchInput } from '../src/input/touch'
 import { pickInput } from '../src/main'
-import { BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT } from '../src/sim/types'
+import { BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT, BTN_STRUGGLE } from '../src/sim/types'
 
 const W = 1000
 const H = 500
@@ -62,6 +62,38 @@ afterEach(() => {
   root.remove()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+describe('TouchInput while held', () => {
+  const presses = () => Array.from({ length: 6 }, () => (axes().buttons & BTN_STRUGGLE ? 1 : 0))
+
+  it('takes a tap anywhere for a press, with either thumb, and a finger that stays for one', () => {
+    let heard = 0
+    input.onStruggle(() => heard++)
+    input.setStruggling(true)
+    down(1, 500, 400)
+    expect(presses()).toEqual([1, 0, 0, 0, 0, 0])
+    down(2, 200, 420)
+    down(3, 800, 420)
+    expect(presses()).toEqual([1, 0, 1, 0, 0, 0])
+    expect(heard).toBe(3)
+    input.setStruggling(false)
+    up(1, 500, 400)
+    expect(axes()).toEqual(idle)
+  })
+
+  it('puts every button away, lets go of the stick and has them standing', () => {
+    tap('crouch')
+    expect(axes().buttons).toBe(BTN_CROUCH)
+    down(1, 100, 300)
+    move(1, 100, 250)
+    input.setStruggling(true)
+    expect(axes()).toEqual(idle)
+    for (const el of root.querySelectorAll('#touch-controls [data-role]')) expect(getComputedStyle(el).visibility).toBe('hidden')
+    input.setStruggling(false)
+    expect(axes()).toEqual(idle)
+    expect(getComputedStyle(button('pause')).visibility).toBe('visible')
+  })
 })
 
 describe('TouchInput stick', () => {

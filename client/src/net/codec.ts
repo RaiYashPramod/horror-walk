@@ -1,4 +1,4 @@
-/** Wire protocol version 2; `shared/protocol.md` is the contract. All integers are little-endian. */
+/** Wire protocol version 3; `shared/protocol.md` is the contract. All integers are little-endian. */
 import type { MapDataPart, MapHead, Room } from '../sim/map'
 import type { Doors, Input } from '../sim/types'
 
@@ -10,7 +10,13 @@ export type ClientMsg =
   /** 1 to `MAX_SIGNAL` bytes for player `to`. */
   | { t: 'signal'; to: number; data: Uint8Array }
 
-export interface PlayerSnap { id: number; flags: number; floor: number; x: number; z: number; yaw: number; pitch: number }
+export interface PlayerSnap {
+  id: number; flags: number; floor: number; x: number; z: number; yaw: number; pitch: number;
+  /** How often it has had hold of them this round. */
+  grabs: number
+  /** 0..1 each, 0 unless they are held: how far they are with breaking free, and the time left for it. */
+  struggle: number; struggleLeft: number
+}
 export interface EntitySnap { state: number; floor: number; x: number; z: number; yaw: number; feeding: boolean }
 export interface Snapshot {
   tick: number
@@ -57,34 +63,38 @@ export type ServerMsg =
 /** As many as the server lets in; ids are below it. */
 export const MAX_PLAYERS = 4
 /** `EntitySnap.state`, of those the client tells apart. */
-export const ENTITY_DORMANT = 0, ENTITY_WANDER = 1, ENTITY_HUNT = 3, ENTITY_FEEDING = 5
+export const ENTITY_DORMANT = 0, ENTITY_WANDER = 1, ENTITY_HUNT = 3, ENTITY_FEEDING = 5, ENTITY_WINDED = 6, ENTITY_HOLDING = 7, ENTITY_STUNNED = 8
 /** `ResultRow.outcome`, of those the client tells apart. */
 export const OUTCOME_ESCAPED = 2, OUTCOME_CAUGHT = 3, OUTCOME_SPECTATING = 4
 
-export const PF_ALIVE = 1, PF_CROUCHED = 2, PF_SPRINTING = 4, PF_FLASHLIGHT = 8, PF_ESCAPED = 16, PF_CAUGHT = 32, PF_CONNECTED = 64
+export const PF_ALIVE = 1, PF_CROUCHED = 2, PF_SPRINTING = 4, PF_FLASHLIGHT = 8, PF_ESCAPED = 16, PF_CAUGHT = 32, PF_CONNECTED = 64, PF_HELD = 128
 
 export const yawToRad = (yaw: number): number => (yaw * 2 * Math.PI) / 65536
 export const pitchToRad = (pitch: number): number => (pitch * (Math.PI / 2)) / 16384
 
 /** A breaker is thrown by holding on to it for this many ticks. */
 export const HOLD_TICKS = 60
+/** A held player has this many to break free. */
+export const STRUGGLE_TICKS = 120
+/** Grabs in a round that one can break free of. */
+export const ESCAPES = 2
 /** Positions are sent in steps of 1/400 m. */
 export const UNITS_PER_M = 400
 
-export const PROTOCOL_VERSION = 2
+export const PROTOCOL_VERSION = 3
 /** The longest payload of a Signal. */
 export const MAX_SIGNAL = 16384
 const NAME_MAX = 16
 const PITCH_MAX = 16384
 const SNAPSHOT_HEADER = 19
-const PLAYER_SIZE = 11
+const PLAYER_SIZE = 14
 const ENTITY_SIZE = 8
 /** Of the map's own header, up to its rooms. */
 const MAP_HEAD_SIZE = 13
 const ROOM_SIZE = 8
 
 /** What a newer server may add is shown as the nearest thing there is; see Unknown values in the document. */
-const entityState = (state: number) => (state > ENTITY_FEEDING ? ENTITY_WANDER : state)
+const entityState = (state: number) => (state > ENTITY_STUNNED ? ENTITY_WANDER : state)
 
 const clamp = (v: number, max: number) => Math.max(-max, Math.min(max, v))
 
@@ -178,6 +188,7 @@ export function decodeServer(bytes: Uint8Array): ServerMsg | null {
         players.push({
           id: u8(at), flags: u8(at + 1), floor: u8(at + 2), x: metres(at + 3), z: metres(at + 5),
           yaw: u16(at + 7), pitch: v.getInt16(at + 9, true),
+          grabs: u8(at + 11), struggle: u8(at + 12) / 255, struggleLeft: Math.min(u8(at + 13) / STRUGGLE_TICKS, 1),
         })
       }
       const e = flagsAt + 1

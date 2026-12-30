@@ -1,7 +1,7 @@
 // What hunts them: plain shapes until its model arrives, and for good if that does not.
 import { materialColor, normalView, positionGeometry, positionView, positionViewDirection, smoothstep, uniform, vec3, vertexColor } from 'three/tsl'
 import * as THREE from 'three/webgpu'
-import { ENTITY_FEEDING, ENTITY_HUNT, type EntitySnap, yawToRad } from '../net/codec'
+import { ENTITY_FEEDING, ENTITY_HOLDING, ENTITY_HUNT, ENTITY_STUNNED, ENTITY_WINDED, type EntitySnap, yawToRad } from '../net/codec'
 import type { Vec2 } from '../sim/types'
 import { toScene } from './coords'
 import { boneOf, clamp, dress, JUMP, type Model, mountOn, onActorLayer, Rig, settle, wrap } from './rig'
@@ -37,9 +37,26 @@ export function eyeScale(distance: number, focalPx: number, minPx: number): numb
 /** `state` and `feeding` are as in `EntitySnap`. */
 export function entityClip(state: number, feeding: boolean): string {
   if (feeding || state === ENTITY_FEEDING) return 'feed'
-  if (state === ENTITY_HUNT) return 'stalk'
+  if (state === ENTITY_HUNT || state === ENTITY_WINDED) return 'stalk'
+  if (state === ENTITY_HOLDING) return 'kill'
   return state === 1 || state === 2 || state === 4 ? 'glide' : 'idle'
 }
+
+/** How fast it goes through its clip: in a charge, and with no breath left. */
+export function entityPace(state: number): number {
+  return state === ENTITY_HUNT ? 1.25 : state === ENTITY_WINDED ? 0.55 : 1
+}
+
+/** Radians it is bent over by, heaving for breath or reeling, at `timeMs`. */
+export function entityStoop(state: number, timeMs: number): number {
+  if (state === ENTITY_WINDED) return 0.3 + 0.06 * Math.sin(timeMs / 270)
+  if (state === ENTITY_STUNNED) return 0.42 + 0.05 * Math.sin(timeMs / 200)
+  return state === ENTITY_HUNT ? 0.1 : 0
+}
+const STOOP_MS = 350
+
+/** Seconds into `kill` at which it has hold of somebody and has not hurt them yet, `timeMs` being any clock. */
+export const holdTime = (timeMs: number): number => 0.3 + 0.08 * Math.sin(timeMs / 150)
 
 /** What it does once, for the scene in which it catches somebody. */
 export type EntityShot = 'reach' | 'scream' | 'kill'
@@ -81,6 +98,7 @@ export class EntityFigure {
   private shot: EntityShot = 'reach'
   private shotMs = 0
   private cut = false
+  private stoop = 0
   private toward: Vec2 | null = null
   /** `ahead` and `up` of the hands, every frame of `kill`. */
   private grips: number[] = []
@@ -272,19 +290,24 @@ export class EntityFigure {
     toScene(last, 0, group.position)
     // Modelled facing −z, which is where a camera at yaw 0 looks too.
     group.rotation.y = -last.yaw
-    if (this.rig) this.poseRig(this.rig, snap, prey, dtMs, unseen || jumped)
+    if (this.rig) this.poseRig(this.rig, snap, prey, timeMs, dtMs, unseen || jumped)
     else this.posePlain(snap, prey, timeMs, dtMs)
   }
 
   /** `anew` is whether it was not here a moment ago. */
-  private poseRig(rig: Rig, snap: EntitySnap | null, prey: Vec2 | null, dtMs: number, anew: boolean): void {
+  private poseRig(rig: Rig, snap: EntitySnap | null, prey: Vec2 | null, timeMs: number, dtMs: number, anew: boolean): void {
     const shot = this.shotMs > 0 ? this.shot : null
     const clip = shot ?? (snap && entityClip(snap.state, snap.feeding))
     if (clip) rig.play(clip)
+    rig.pace(shot || !snap ? 1 : entityPace(snap.state))
     const cut = this.cut
     this.cut = false
     anew ||= cut
     if (anew) rig.snap()
+    const stoop = shot || !snap ? 0 : entityStoop(snap.state, timeMs)
+    // Its close shots are measured for a figure that stands up straight.
+    this.stoop += (stoop - this.stoop) * (anew || shot ? 1 : settle(dtMs, STOOP_MS))
+    rig.root.rotation.x = -this.stoop
     // A clip that `play` has just set to its time stays there for this frame.
     rig.update(cut ? 0 : dtMs)
     if (!this.look) return
@@ -317,8 +340,9 @@ export class EntityFigure {
   private posePlain(snap: EntitySnap | null, prey: Vec2 | null, timeMs: number, dtMs: number): void {
     const t = timeMs / 1000
     this.upper.rotation.z = 0.035 * Math.sin(t * 0.9) + 0.012 * Math.sin(t * 2.3)
-    this.reach += ((snap && (snap.state === ENTITY_HUNT || snap.feeding) ? 1 : 0) - this.reach) * settle(dtMs, 600)
-    this.upper.rotation.x = -0.06 - (snap?.feeding ? 0.5 : 0.12) * this.reach
+    this.reach += ((snap && (snap.state === ENTITY_HUNT || snap.state === ENTITY_HOLDING || snap.feeding) ? 1 : 0) - this.reach) * settle(dtMs, 600)
+    this.stoop += ((snap ? entityStoop(snap.state, timeMs) : 0) - this.stoop) * settle(dtMs, STOOP_MS)
+    this.upper.rotation.x = -0.06 - (snap?.feeding ? 0.5 : 0.12) * this.reach - this.stoop
     for (let i = 0; i < this.arms.length; i++) this.arms[i]!.rotation.x = 0.05 * Math.sin(t * 0.7 + i * 2) + 1.15 * this.reach
 
     this.aim(prey)

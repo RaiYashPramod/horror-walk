@@ -92,7 +92,7 @@ export const standing = (x: number, z: number): PlayerState => ({
 })
 
 export const playerSnap = (id: number, x: number, z: number, over: Partial<PlayerSnap> = {}): PlayerSnap => ({
-  id, flags: PF_ALIVE | PF_CONNECTED, floor: 0, x, z, yaw: 0, pitch: 0, ...over,
+  id, flags: PF_ALIVE | PF_CONNECTED, floor: 0, x, z, yaw: 0, pitch: 0, grabs: 0, struggle: 0, struggleLeft: 0, ...over,
 })
 
 export const snapshot = (tick: number, players: PlayerSnap[], over: Partial<Snapshot> = {}): Snapshot => ({

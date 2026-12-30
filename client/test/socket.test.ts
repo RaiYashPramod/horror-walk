@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ServerMsg } from '../src/net/codec'
+import { PROTOCOL_VERSION, type ServerMsg } from '../src/net/codec'
 import { GameSocket, type SocketStatus, type WsLike } from '../src/net/socket'
 import { ManualClock, TICK_MS } from './fakeNet'
 
@@ -40,7 +40,7 @@ const HELLO = 1, INPUT = 2, PING = 3
 const token = Uint8Array.from({ length: 16 }, (_, i) => i + 1)
 const inp = { seq: 1, viewTick: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 }
 
-function welcome(ver = 2) {
+function welcome(ver = PROTOCOL_VERSION) {
   const b = new Uint8Array(18)
   b.set([0x81, ver, 2])
   return b
@@ -84,7 +84,7 @@ describe('GameSocket', () => {
     }
     t.ws().open()
     expect(t.ws().types()).toEqual([HELLO, 4])
-    expect([...t.ws().sent[0]!]).toEqual([1, 2, ...token, 3, 98, 111, 98])
+    expect([...t.ws().sent[0]!]).toEqual([1, PROTOCOL_VERSION, ...token, 3, 98, 111, 98])
   })
 
   it('drops sends without throwing unless open', () => {

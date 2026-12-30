@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { settings } from '../src/game/settings'
 import { DesktopInput } from '../src/input/desktop'
 import { claimModal, releaseModal } from '../src/ui/modal'
-import { BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT } from '../src/sim/types'
+import { BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT, BTN_STRUGGLE } from '../src/sim/types'
 
 let el: HTMLCanvasElement
 let input: DesktopInput
@@ -36,6 +36,49 @@ afterEach(() => {
   input.dispose()
   el.remove()
   lockTo(null)
+})
+
+describe('DesktopInput while held', () => {
+  const presses = () => Array.from({ length: 8 }, () => (axes().buttons & BTN_STRUGGLE ? 1 : 0))
+  let heard: number
+  beforeEach(() => {
+    heard = 0
+    input.onStruggle(() => heard++)
+  })
+
+  it('reports each press of the space bar as one, up again after each, and nothing of a held key', () => {
+    down('Space')
+    expect([presses().includes(1), heard]).toEqual([false, 0])
+    input.setStruggling(true)
+    down('Space')
+    for (let i = 0; i < 20; i++) down('Space', true)
+    expect(presses()).toEqual([1, 0, 0, 0, 0, 0, 0, 0])
+    // Two between two samples, as a fast hand has now and then.
+    for (let i = 0; i < 2; i++) down('Space')
+    expect(presses()).toEqual([1, 0, 1, 0, 0, 0, 0, 0])
+    expect(heard).toBe(3)
+    input.setStruggling(false)
+    expect(presses()).not.toContain(1)
+  })
+
+  it('moves neither the player nor the view, and lets them go on where they were', () => {
+    down('KeyW')
+    down('ShiftLeft')
+    down('KeyF')
+    input.setStruggling(true)
+    mouse(300, 50)
+    expect(input.sample(1)).toMatchObject({ ...lit, yaw: 0, pitch: 0 })
+    input.setStruggling(false)
+    expect(axes()).toEqual({ mx: 0, mz: 127, buttons: BTN_FLASH | BTN_SPRINT })
+  })
+
+  it('counts without the pointer too, and does not press the button that has the focus', () => {
+    setLocked(false)
+    input.setStruggling(true)
+    const e = new KeyboardEvent('keydown', { code: 'Space', cancelable: true })
+    window.dispatchEvent(e)
+    expect([e.defaultPrevented, presses()[0]]).toEqual([true, 1])
+  })
 })
 
 describe('DesktopInput keys', () => {

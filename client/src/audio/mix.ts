@@ -25,7 +25,7 @@ export const paceOf = (w: { sprinting: boolean; crouched: boolean }): Pace =>
   w.crouched ? 'crouch' : w.sprinting ? 'sprint' : 'walk'
 
 /** Milliseconds between the entity's steps in each of its states; 0 where it does not walk. */
-const ENTITY_STEP_MS = [0, 1050, 820, 400, 900, 0]
+const ENTITY_STEP_MS = [0, 1050, 820, 330, 900, 0, 980, 0, 0]
 
 export function entityStepMs(state: number): number {
   return ENTITY_STEP_MS[state] ?? 0

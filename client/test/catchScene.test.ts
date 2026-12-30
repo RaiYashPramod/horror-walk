@@ -2,7 +2,7 @@
 import { FogExp2, PerspectiveCamera, Quaternion, Scene, type SkinnedMesh, Vector3 } from 'three/webgpu'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CatchScene, type Stagehands } from '../src/game/catchDriver'
-import { CATCH_MS, catchPose, newPose, openSide, roomiest, type CatchPose, type CatchStart } from '../src/game/catchScene'
+import { CATCH_MS, catchPose, holdPose, newPose, openSide, roomiest, type CatchPose, type CatchStart } from '../src/game/catchScene'
 import { direct, OPENING, type Seen, type Stage } from '../src/game/director'
 import { settings } from '../src/game/settings'
 import { setVignette } from '../src/ui/overlay'
@@ -181,6 +181,30 @@ describe('catchPose', () => {
     // It comes to rest instead of hitting the floor.
     expect(at(2160, true).camPos.y - at(2200, true).camPos.y).toBeLessThan(0.03)
     expect(tilt(at(2200, true))).toBeLessThan(35)
+  })
+})
+
+describe('holdPose', () => {
+  const held = (ms: number, soft = false, kick = 0) => holdPose(ms, ms / 4000, kick, START, soft, newPose())
+  const every = Array.from({ length: 401 }, (_, i) => i * 10)
+
+  it.each([false, true])('stays with its face for as long as it lasts, and has no blood, no fall and no kill in it (soft: %s)', (soft) => {
+    for (const t of every) {
+      const p = held(t, soft)
+      expect([p.ghost.clip, p.blood.splat, p.blood.pool, p.done]).toEqual(['scream', 0, 0, false])
+      expect(p.camPos.distanceTo(p.look)).toBeGreaterThan(0.15)
+      expect(p.camPos.distanceTo(p.look)).toBeLessThan(0.4)
+      expect(p.camPos.y).toBeGreaterThan(1.9)
+    }
+  })
+
+  it('shakes, and jerks with each press, but not in the softer form', () => {
+    const moves = (soft: boolean) => Math.max(...every.slice(40).map((t) => held(t, soft).camPos.distanceTo(held(t - 10, soft).camPos)))
+    expect(moves(false)).toBeGreaterThan(0.0005)
+    expect(moves(true)).toBeLessThan(1e-9)
+    expect(held(900, false, 1).camPos.distanceTo(held(900).camPos)).toBeGreaterThan(0.02)
+    expect(held(900, true, 1).camPos.distanceTo(held(900, true).camPos)).toBe(0)
+    expect(held(900, true, 1).roll).toBe(0)
   })
 })
 
@@ -495,6 +519,55 @@ describe('CatchScene', () => {
     expect(document.getElementById('lens-blood')).toBeNull()
     t.driver.end()
     expect(lens.show.mock.lastCall).toEqual([0, 0])
+  })
+})
+
+describe('CatchScene while it only holds them', () => {
+  const hold = (t: ReturnType<typeof theatre>, ms: number) => {
+    for (let i = 0; i < ms; i += 20) {
+      t.wait(20)
+      t.driver.holdFrame(i / 4000)
+    }
+  }
+
+  it.each([[false, 'grab', 'strain'], [true, 'grabSoft', 'strainSoft']])('shows its face, and puts everything back when they are loose (soft: %s)', (soft, grab, strain) => {
+    settings.reduceIntensity = soft
+    const t = theatre()
+    t.driver.hold(t.caught)
+    hold(t, 2000)
+    expect([t.driver.held, t.driver.active]).toEqual([true, false])
+    expect(t.camera.position.distanceTo(new Vector3(12, 1.65, -7))).toBeLessThan(1)
+    expect(document.getElementById('lens-blood')).toBeNull()
+    t.driver.strain()
+    t.driver.letGo()
+    expect(t.driver.held).toBe(false)
+    t.restored()
+    expect(t.order.filter((o) => o !== 'clock')).toEqual([grab, strain])
+    expect(t.after).not.toHaveBeenCalled()
+  })
+
+  it('goes over into the catch without letting go of the picture in between, and that ends as ever', () => {
+    const t = theatre()
+    t.driver.hold(t.caught)
+    hold(t, 1000)
+    const from = t.camera.position.clone()
+    t.go()
+    expect([t.driver.held, t.driver.active]).toEqual([false, true])
+    t.wait(10)
+    expect(t.camera.position.distanceTo(from)).toBeLessThan(0.25)
+    t.wait(3000)
+    t.wait(3000)
+    t.restored()
+    expect(t.after).toHaveBeenCalledOnce()
+  })
+
+  it('is not ended by news that nobody is caught', () => {
+    const t = theatre()
+    t.driver.hold(t.caught)
+    t.driver.cue(null, () => t.caught, t.after)
+    expect(t.driver.held).toBe(true)
+    t.driver.end()
+    expect(t.driver.held).toBe(false)
   })
 })
 

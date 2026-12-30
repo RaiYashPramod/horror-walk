@@ -21,6 +21,7 @@ export const BTN_SPRINT = 1
 export const BTN_CROUCH = 2
 export const BTN_INTERACT = 4
 export const BTN_FLASH = 8
+export const BTN_STRUGGLE = 16
 
 // The server computes in f32, so every constant is rounded to f32 too.
 export const DT = Math.fround(1 / 30)

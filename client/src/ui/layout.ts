@@ -22,6 +22,10 @@ const RING = 44
 export const MAP_LARGE = 0.6
 
 export const STAMINA = { bar: 160, sign: 14, gap: 8 } as const
+/** On either side of the noise meter's bar, which is as long as the stamina's and above it: its sign and its number. */
+export const NOISE_SIDE = 34
+/** Across the ring to hammer on. */
+export const STRUGGLE_RING = 112
 const CLOSE = { size: 44, gap: 8 } as const
 
 /**
@@ -55,6 +59,9 @@ export function boxes(screenH: number) {
     pause: { x: 'right', y: 'top', dx: EDGE + map + 8, dy: EDGE, w: 44, h: 44 },
     /** The bar in the middle, its sign on the left and as much room on the right. */
     stamina: { x: 'center', y: 'bottom', dx: 0, dy: 18, w: STAMINA.bar + 2 * (STAMINA.sign + STAMINA.gap), h: 14 },
+    noise: { x: 'center', y: 'bottom', dx: 0, dy: 40, w: STAMINA.bar + 2 * (NOISE_SIDE + STAMINA.gap), h: 14 },
+    /** Where nothing else is while it is there. */
+    struggle: { x: 'center', y: 'bottom', dx: 0, dy: 18, w: 228, h: STRUGGLE_RING + 24 },
     /** The ring and the word under it; the ring's centre is at 56 %. */
     hold: { x: 'center', y: 'at', dx: 0, dy: 56, up: RING / 2, w: 72, h: RING + 22 },
     flash: { x: 'right', y: 'bottom', dx: 20, dy: 20, w: THUMB, h: THUMB },

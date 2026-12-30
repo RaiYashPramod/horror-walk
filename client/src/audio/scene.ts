@@ -2,7 +2,7 @@
 import type { Seen, Stage } from '../game/director'
 import { settings } from '../game/settings'
 import { isPresent, type BreakerView } from '../game/state'
-import { ENTITY_FEEDING, ENTITY_HUNT, MAX_PLAYERS, PF_CROUCHED, PF_SPRINTING, type EntitySnap, type PlayerSnap } from '../net/codec'
+import { ENTITY_FEEDING, ENTITY_HOLDING, ENTITY_HUNT, ENTITY_WINDED, MAX_PLAYERS, PF_CROUCHED, PF_SPRINTING, type EntitySnap, type PlayerSnap } from '../net/codec'
 import type { Vec2 } from '../sim/types'
 import type { AudioView, HeardEntity, OneShot, Walker } from './engine'
 import { Motion } from './mix'
@@ -67,11 +67,13 @@ export class AudioScene {
     beast.pos.z = snap.z
     beast.state = snap.feeding ? ENTITY_FEEDING : snap.state
     beast.moving = this.beastMotion.update(snap, dtMs)
-    beast.hunting = beast.state === ENTITY_HUNT && Math.hypot(snap.x - listener.x, snap.z - listener.z) <= HUNTING_WITHIN
+    const after = beast.state === ENTITY_HUNT || beast.state === ENTITY_WINDED || beast.state === ENTITY_HOLDING
+    beast.hunting = after && Math.hypot(snap.x - listener.x, snap.z - listener.z) <= HUNTING_WITHIN
   }
 
   setPlace(lightStage: number): AudioView {
     this.view.lightStage = lightStage
+    this.view.soft = settings.reduceIntensity
     return this.view
   }
 }

@@ -183,6 +183,60 @@ export const CATCH_HEART: Recipe = {
   beats: [[1.56, 0.9, 1], [1.72, 0.55, 0.86], [2.2, 0.6, 0.95], [2.38, 0.35, 0.8]],
 }
 
+/** Its hands close. No scream: that is for the end. */
+export const GRAB: Recipe = {
+  noise: { level: 6, attack: 0.002, hold: 0.02, decay: 0.2, hz: 760, to: 190, glide: 0.05 },
+  q: 0.8,
+  tone: { level: 1, attack: 0.003, hold: 0.04, decay: 0.4, hz: 118, to: 44, glide: 0.08 },
+  wave: 'triangle',
+  send: 0.4,
+  beats: [[0, 1, 1], [0.08, 0.6, 0.7]],
+}
+/** Breath forced out through one's teeth, once for each press. */
+export const STRAIN: Recipe = {
+  noise: { level: 1.6, attack: 0.012, hold: 0.02, decay: 0.12, hz: 950, to: 1700, glide: 0.05 },
+  q: 1.5,
+  tone: { level: 0.05, attack: 0.012, hold: 0.02, decay: 0.09, hz: 168, to: 132, glide: 0.05 },
+  wave: 'sawtooth',
+  send: 0.1,
+  beats: ONCE,
+}
+/** A blow, cloth tearing, and one's own gasp. */
+export const SHOVE: Recipe = {
+  noise: { level: 6.5, attack: 0.002, hold: 0.02, decay: 0.22, hz: 1500, to: 320, glide: 0.05 },
+  q: 0.8,
+  tone: { level: 1, attack: 0.002, hold: 0.02, decay: 0.24, hz: 165, to: 50, glide: 0.05 },
+  wave: 'triangle',
+  send: 0.45,
+  beats: [[0, 1, 1], [0.1, 0.45, 2], [0.42, 0.22, 1.5]],
+}
+/** It has seen somebody, and comes. */
+export const CHARGE: Recipe = {
+  noise: { level: 4.5, attack: 0.12, hold: 0.32, decay: 0.5, hz: 320, to: 1500, glide: 0.22 },
+  q: 1.1,
+  tone: { level: 0.55, attack: 0.1, hold: 0.35, decay: 0.45, hz: 68, to: 172, glide: 0.24 },
+  wave: 'sawtooth',
+  send: 0.8,
+  beats: ONCE,
+}
+/** It has run itself out of breath: a rattle that gives way, and then the air dragged back in, over and over. */
+export const SPENT: Recipe = {
+  noise: { level: 3.6, attack: 0.05, hold: 0.2, decay: 0.7, hz: 1500, to: 260, glide: 0.3 },
+  q: 1.4,
+  tone: { level: 0.4, attack: 0.04, hold: 0.15, decay: 0.7, hz: 150, to: 46, glide: 0.3 },
+  wave: 'sawtooth',
+  send: 0.7,
+  beats: ONCE,
+}
+export const WHEEZE: Recipe = {
+  noise: { level: 3.2, attack: 0.3, hold: 0.1, decay: 0.35, hz: 620, to: 1750, glide: 0.25 },
+  q: 2.4,
+  tone: { level: 0.05, attack: 0.25, hold: 0.1, decay: 0.3, hz: 96, to: 128, glide: 0.2 },
+  wave: 'sawtooth',
+  send: 0.5,
+  beats: [[0, 1, 1], [0.78, 0.6, 0.55]],
+}
+
 /** A door, and then air that moves. */
 export const ESCAPED_DOOR: Recipe = { ...CLANG, send: 0.6, beats: [[0, 0.5, 0.7]] }
 export const ESCAPED_AIR: Recipe = {
@@ -215,5 +269,5 @@ export const PA_CRACKLE: Recipe = {
 /** Everything a voice may be asked to play, for checking them all. */
 export const RECIPES: Record<string, Recipe> = {
   STEP, TREAD, DRAG, WET, GULP, HEART, COUNTDOWN, RATTLE, MOTOR, CLANG, BREAKER, DIE_DOWN,
-  CATCH_HIT, CATCH_CRACK, CATCH_CRACK_SOFT, CATCH_HEART, ESCAPED_DOOR, ESCAPED_AIR, TICK, PA_CRACKLE,
+  CATCH_HIT, CATCH_CRACK, CATCH_CRACK_SOFT, CATCH_HEART, GRAB, STRAIN, SHOVE, CHARGE, SPENT, WHEEZE, ESCAPED_DOOR, ESCAPED_AIR, TICK, PA_CRACKLE,
 }

@@ -1,7 +1,7 @@
 import { settings } from '../game/settings'
-import { BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT, type Input } from '../sim/types'
+import { BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT, BTN_STRUGGLE, type Input } from '../sim/types'
 import { modalTaken } from '../ui/modal'
-import { Look, Press, type InputSource } from './source'
+import { Look, Mash, Press, type InputSource } from './source'
 
 const RAD_PER_PIXEL = 0.0022
 
@@ -24,6 +24,9 @@ export class DesktopInput implements InputSource {
   /** Asked before the pointer is taken. True if this click was needed for something else, for which the player needs the pointer. */
   beforeLock: () => boolean = () => false
   private readonly interact = new Press()
+  private readonly mash = new Mash()
+  private struggling = false
+  private readonly struggleListeners: (() => void)[] = []
 
   constructor(private readonly el: HTMLElement) {
     const { signal } = this.abort
@@ -59,6 +62,12 @@ export class DesktopInput implements InputSource {
     window.addEventListener(
       'keydown',
       (e) => {
+        if (this.struggling && e.code === 'Space' && !(e.target instanceof HTMLInputElement)) {
+          // Or it would press whatever button has the focus.
+          e.preventDefault()
+          if (!e.repeat) this.struggle()
+          return
+        }
         if (e.code === 'Tab' && document.activeElement === this.el) e.preventDefault()
         if (!this.active) {
           if (e.code === 'Escape' && !e.repeat) this.pause()
@@ -87,7 +96,7 @@ export class DesktopInput implements InputSource {
     document.addEventListener(
       'mousemove',
       (e) => {
-        if (!this.active) return
+        if (!this.active || this.struggling) return
         const gain = RAD_PER_PIXEL * settings.sensitivity
         this.look.turn(e.movementX * gain, -e.movementY * gain)
       },
@@ -130,6 +139,16 @@ export class DesktopInput implements InputSource {
     if (!shown) this.setMap(false)
   }
 
+  setStruggling(on: boolean): void {
+    this.struggling = on
+    this.mash.clear()
+    this.interact.clear()
+  }
+
+  onStruggle(cb: () => void): void {
+    this.struggleListeners.push(cb)
+  }
+
   resume(): void {
     this.requestLock()
   }
@@ -154,6 +173,7 @@ export class DesktopInput implements InputSource {
     const any = (...codes: string[]) => codes.some((c) => this.down.has(c))
     const axis = (plus: string, minus: string) => (Number(any(plus)) - Number(any(minus))) * 127
     let buttons = this.flashlight ? BTN_FLASH : 0
+    if (this.struggling) return this.look.input(seq, viewTick, 0, 0, buttons | (this.mash.take() ? BTN_STRUGGLE : 0))
     if (any('ShiftLeft', 'ShiftRight')) buttons |= BTN_SPRINT
     // C as well as Ctrl, because Ctrl+W closes the tab.
     if (any('ControlLeft', 'ControlRight', 'KeyC')) buttons |= BTN_CROUCH
@@ -172,6 +192,11 @@ export class DesktopInput implements InputSource {
     this.setMap(false)
     this.down.clear()
     this.interact.clear()
+  }
+
+  private struggle(): void {
+    this.mash.press()
+    for (const cb of this.struggleListeners) cb()
   }
 
   private pause(): void {

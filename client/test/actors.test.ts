@@ -5,6 +5,7 @@ import {
 } from 'three/webgpu'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PF_ALIVE, PF_CROUCHED, PF_FLASHLIGHT, yawToRad, type EntitySnap } from '../src/net/codec'
+import { entityPace, entityStoop } from '../src/render/entityFigure'
 import { Actors, entityClip, eyeScale, fadeStep, playerClip, Rig } from '../src/render/actors'
 import { AssetLibrary } from '../src/render/assets'
 import { EYE_STAND, toScene } from '../src/render/coords'
@@ -194,6 +195,10 @@ describe('clips', () => {
   it('of the entity follow its state', () => {
     expect([0, 1, 2, 3, 4, 5].map((state) => entityClip(state, false))).toEqual(['idle', 'glide', 'glide', 'stalk', 'glide', 'feed'])
     expect(entityClip(1, true)).toBe('feed')
+    // Charging and out of breath it is the same walk, but not the same pace, nor as upright.
+    expect([6, 7, 8].map((state) => entityClip(state, false))).toEqual(['stalk', 'kill', 'idle'])
+    expect(entityPace(3)).toBeGreaterThan(2 * entityPace(6))
+    for (let ms = 0; ms < 3000; ms += 50) expect(Math.min(entityStoop(6, ms), entityStoop(8, ms))).toBeGreaterThan(entityStoop(3, ms) + 0.1)
     expect(entityClip(9, false)).toBe('idle')
   })
 })

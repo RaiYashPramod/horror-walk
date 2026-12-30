@@ -10,6 +10,8 @@ const IGNORE_M = 0.02
 const SNAP_M = 1.5
 /** 100 ms, in 30 Hz steps. */
 const EASE_STEPS = 3
+/** Less than the slowest step there is, and more than what rounding a position to f32 changes. */
+const MOVED_M = 0.0001
 /** 1 s: how long to wait for an acknowledgement that reaches the stored inputs. */
 const GAP_STEPS = 30
 /** Half a unit of the wire's rounding (2.5 mm, 1/255), plus slack for float error. */
@@ -68,6 +70,8 @@ export class Predictor {
   private readonly offset: Vec2 = { x: 0, z: 0 }
   private offsetAt = 0
   private stepCount = 0
+  /** Whether the last step got the player anywhere. */
+  moved = false
   private alpha = 0
   private readonly out: Vec2 = { x: 0, z: 0 }
 
@@ -102,6 +106,8 @@ export class Predictor {
     this.from.x = this.current.pos.x
     this.from.z = this.current.pos.z
     this.current = moveStep(this.current, inp, this.map, doors)
+    const { pos } = this.current
+    this.moved = Math.abs(pos.x - this.from.x) > MOVED_M || Math.abs(pos.z - this.from.z) > MOVED_M
     this.steps.push({ inp: { ...inp }, after: this.current })
     if (this.steps.length > MAX_PENDING) this.droppedSeq = this.steps.shift()!.inp.seq
     this.stepCount++

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { Settings } from '../src/game/settings'
 import { PauseMenu } from '../src/ui/pause'
-import { boxes, css, mapClosePlace, place, type Rect, SHEET, SHEET_AROUND, SHEET_FITS, SHEET_ROWS, type Viewport } from '../src/ui/layout'
+import { boxes, css, mapClosePlace, place, type Rect, SHEET, SHEET_AROUND, SHEET_FITS, SHEET_ROWS, STRUGGLE_RING, type Viewport } from '../src/ui/layout'
 
 const NONE = { left: 0, right: 0, top: 0, bottom: 0 }
 const VIEWS: Viewport[] = [
@@ -17,11 +17,14 @@ describe.each(VIEWS)('the HUD at $w × $h', (view) => {
 
   it('has every part, touch buttons included', () => {
     expect(rects.map(([name]) => name).sort()).toEqual(
-      ['crouch', 'flash', 'hold', 'interact', 'line', 'map', 'mic', 'pause', 'stamina', 'strip', 'timer', 'voice'])
+      ['crouch', 'flash', 'hold', 'interact', 'line', 'map', 'mic', 'noise', 'pause', 'stamina', 'strip', 'struggle', 'timer', 'voice'])
   })
 
+  /** While this is there, none of the others are. */
+  const together = rects.filter(([name]) => name !== 'struggle')
+
   it('has no part on top of another', () => {
-    for (const [i, [a, ra]] of rects.entries()) for (const [b, rb] of rects.slice(i + 1)) expect(overlap(ra, rb), `${a} and ${b}`).toBe(false)
+    for (const [i, [a, ra]] of together.entries()) for (const [b, rb] of together.slice(i + 1)) expect(overlap(ra, rb), `${a} and ${b}`).toBe(false)
   })
 
   it('stays on the screen, inside the safe area', () => {
@@ -50,7 +53,14 @@ describe.each(VIEWS)('the HUD at $w × $h', (view) => {
 
   it('leaves the centre third to the game, but for the ring', () => {
     const centre = { x: view.w / 3, y: view.h / 3, w: view.w / 3, h: view.h / 3 }
-    for (const [name, r] of rects) if (name !== 'hold') expect(overlap(r, centre), name).toBe(false)
+    for (const [name, r] of together) if (name !== 'hold') expect(overlap(r, centre), name).toBe(false)
+  })
+
+  it('has the ring to hammer on low in the middle, and large', () => {
+    const { struggle } = Object.fromEntries(rects)
+    expect(struggle!.x + struggle!.w / 2).toBeCloseTo(view.w / 2, 0)
+    expect(struggle!.y).toBeGreaterThan(view.h / 2)
+    expect(STRUGGLE_RING).toBeGreaterThanOrEqual(96)
   })
 
   it('has targets big enough for a thumb', () => {

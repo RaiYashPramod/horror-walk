@@ -11,7 +11,7 @@ import { DesktopInput } from '../src/input/desktop'
 import type { InputSource } from '../src/input/source'
 import { TouchInput } from '../src/input/touch'
 import { ClockSync } from '../src/net/clock'
-import { PF_ALIVE, PF_CAUGHT, PF_CONNECTED, type ServerMsg } from '../src/net/codec'
+import { PF_ALIVE, PF_CAUGHT, PF_CONNECTED, PF_HELD, type ServerMsg } from '../src/net/codec'
 import { Actors } from '../src/render/actors'
 import { MallLights } from '../src/render/lights'
 import { TIERS } from '../src/render/tiers'
@@ -64,7 +64,7 @@ const input = {
   sample: (seq: number, viewTick: number) => (sampled++, { seq, viewTick, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 }),
   look: { yaw: 0, pitch: 0 }, active: false, enterPrompt: '', face() {}, dispose() {}, standBack() {},
   onActiveChange: (cb: (active: boolean) => void) => void entered.push(cb),
-  onPause: (cb: () => void) => (askPause = cb), onMap() {}, onUnpause() {}, setPaused() {}, setMapShown() {}, resume() {},
+  onPause: (cb: () => void) => (askPause = cb), onMap() {}, onUnpause() {}, setPaused() {}, setMapShown() {}, resume() {}, setStruggling() {}, onStruggle() {},
 } as unknown as { -readonly [K in keyof InputSource]: InputSource[K] }
 
 const tell = (m: ServerMsg) => net.link.onMessage(m)
@@ -792,4 +792,119 @@ it('keeps the first click for the question about the microphone, and locks the p
   } finally {
     Reflect.deleteProperty(navigator, 'mediaDevices')
   }
+})
+
+describe('being held', () => {
+  const IN = PF_ALIVE | PF_CONNECTED
+  const HELD = IN | PF_HELD
+  const shows = (id: string) => !document.getElementById(id)!.hidden
+  const line = () => (shows('hud-line') ? document.getElementById('hud-line')!.textContent : null)
+  /** One snapshot of me, player 1 and it, which holds whoever is held. */
+  const told = (me: number, one = IN, struggle = 0.5) => tell({ t: 'snapshot', snap: snapshot((tick += 2), [
+    playerSnap(0, at.x, at.z, { flags: me, grabs: me & PF_HELD ? 1 : 0, struggle, struggleLeft: 0.75 }),
+    playerSnap(1, at.x + 3, at.z, { flags: one, grabs: 1, struggle, struggleLeft: 0.75 }),
+  ], { entity: { state: (me | one) & PF_HELD ? 7 : 8, floor: 0, x: at.x + 1, z: at.z, yaw: 0, feeding: false } }) })
+  const play = (ms: number, me: number, one = IN) => {
+    for (let t = 0; t < ms; t += 20) {
+      if (t % 60 === 0) told(me, one)
+      frame(20)
+    }
+  }
+  const spies = () => ({
+    hold: vi.spyOn(CatchScene.prototype, 'hold'), letGo: vi.spyOn(CatchScene.prototype, 'letGo'), start: vi.spyOn(CatchScene.prototype, 'start'),
+    struggling: vi.spyOn(input, 'setStruggling'), face: vi.spyOn(input, 'face'),
+  })
+
+  beforeEach(() => {
+    tell({ t: 'roster', players: [{ id: 0, name: 'ana' }, { id: 1, name: 'Asha' }] })
+    told(IN)
+    frame()
+  })
+
+  it('shows its face and what to hammer on in place of the HUD, goes on sending inputs, and gives it all back', () => {
+    const { hold, struggling, face } = spies()
+    const sent = () => net.link.send.mock.calls.filter(([m]: [{ t: string }]) => m.t === 'input').length
+    play(60, HELD)
+    expect(hold).toHaveBeenCalledOnce()
+    expect(struggling.mock.calls).toEqual([[true]])
+    // Turned to it: it is at +x.
+    expect(face.mock.lastCall![0]).toBeCloseTo(16384, -2)
+    expect(['struggle', 'hud-top', 'hud-stamina', 'hud-noise'].map(shows)).toEqual([true, false, false, false])
+    expect(document.getElementById('minimap')!.classList.contains('gone')).toBe(true)
+    expect(document.getElementById('struggle-progress')!.getAttribute('stroke-dashoffset')).toBe('50')
+    const before = sent()
+    play(1000, HELD)
+    expect(sent() - before).toBeGreaterThan(25)
+    expect(hold).toHaveBeenCalledOnce()
+    play(60, IN)
+    expect(struggling.mock.lastCall).toEqual([false])
+    expect(['struggle', 'hud-top', 'hud-stamina', 'hud-noise'].map(shows)).toEqual([false, true, true, true])
+    expect(document.getElementById('red-edge')).toBeNull()
+  })
+
+  it('goes over into the catch when that is how it ends', () => {
+    const { start, struggling } = spies()
+    play(500, HELD)
+    tell({ t: 'event', ev: { kind: 'caught', player: 0 } })
+    frame()
+    expect(start).toHaveBeenCalledOnce()
+    expect(struggling.mock.lastCall).toEqual([false])
+    expect(shows('struggle')).toBe(false)
+    play(2700, PF_CAUGHT | PF_CONNECTED)
+    expect(document.getElementById('red-edge')).toBeNull()
+  })
+
+  it('closes the menu, and is over with a new connection', () => {
+    askPause()
+    const { struggling } = spies()
+    play(60, HELD)
+    expect(document.getElementById('pause')!.classList.contains('open')).toBe(false)
+    welcome(tick)
+    frame()
+    expect(struggling.mock.lastCall).toEqual([false])
+    expect(shows('struggle')).toBe(false)
+  })
+
+  it('of somebody else is said by name, for as long as it lasts, and is not one’s own scene', () => {
+    const { hold } = spies()
+    play(200, IN, HELD)
+    expect([line(), shows('struggle'), shows('hud-stamina')]).toEqual(['Asha is held', false, true])
+    play(60, IN, IN)
+    expect(line()).toBeNull()
+    expect(hold).not.toHaveBeenCalled()
+  })
+
+  it('is seen through the eyes of whoever a spectator watches, and named', () => {
+    welcome(tick)
+    play(200, PF_CAUGHT | PF_CONNECTED, IN)
+    const { hold, struggling } = spies()
+    play(200, PF_CAUGHT | PF_CONNECTED, HELD)
+    expect(hold).toHaveBeenCalledOnce()
+    expect(struggling).not.toHaveBeenCalled()
+    expect([line(), shows('struggle')]).toEqual(['Asha is held', false])
+    play(60, PF_CAUGHT | PF_CONNECTED, IN)
+    expect(document.getElementById('red-edge')).toBeNull()
+  })
+
+  it('leaves the marks for the escapes there still are', () => {
+    const left = () => [...document.getElementById('hud-escapes')!.children].filter((m) => m.className === 'left').length
+    expect(left()).toBe(2)
+    tell({ t: 'snapshot', snap: snapshot((tick += 2), [playerSnap(0, at.x, at.z, { grabs: 1 })]) })
+    frame()
+    expect(left()).toBe(1)
+  })
+})
+
+it('shows a breaker thrown by oneself on the noise meter, and not one by somebody else', () => {
+  const metres = () => document.getElementById('hud-metres')!.textContent
+  frame()
+  expect(metres()).toBe('0 m')
+  tell({ t: 'event', ev: { kind: 'breakerThrown', breaker: 0, player: 1 } })
+  frame(120)
+  expect(metres()).toBe('0 m')
+  tell({ t: 'event', ev: { kind: 'breakerThrown', breaker: 1, player: 0 } })
+  frame(120)
+  expect(metres()).toBe('30 m')
+  for (let i = 0; i < 12; i++) frame(100)
+  expect(metres()).toBe('0 m')
 })

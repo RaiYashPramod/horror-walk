@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import doc from '@shared/protocol.md?raw'
 import {
   decodeServer, encodeClient, pitchToRad, yawToRad,
-  MAX_SIGNAL, PF_ALIVE, PF_CAUGHT, PF_CONNECTED, PF_CROUCHED, PF_ESCAPED, PF_FLASHLIGHT, PF_SPRINTING,
+  MAX_SIGNAL, PF_ALIVE, PF_CAUGHT, PF_CONNECTED, PF_HELD, PF_CROUCHED, PF_ESCAPED, PF_FLASHLIGHT, PF_SPRINTING,
   type ClientMsg, type ServerMsg,
 } from '../src/net/codec'
 import { MallMap } from '../src/sim/map'
@@ -60,7 +60,7 @@ const neededIn = (key: string) => example(key)[10]
 
 const serverCases: Record<string, ServerMsg> = {
   Welcome: {
-    t: 'welcome', ver: 2, playerId: 2, tick: 300, tickHz: 30, snapHz: 15, phase: 0, seedLo: 1,
+    t: 'welcome', ver: 3, playerId: 2, tick: 300, tickHz: 30, snapHz: 15, phase: 0, seedLo: 1,
     flickerSeed: 0xdeadbeef,
   },
   Snapshot: {
@@ -68,8 +68,8 @@ const serverCases: Record<string, ServerMsg> = {
     snap: {
       ...header, breakers: 0b101, needed: neededIn('Snapshot'), doors: { gate: true, exit: false }, hold: 30,
       players: [{
-        id: 0, flags: PF_ALIVE | PF_FLASHLIGHT | PF_CONNECTED, floor: 0, x: 1.5, z: -2.5,
-        yaw: 16384, pitch: -4096,
+        id: 0, flags: PF_ALIVE | PF_FLASHLIGHT | PF_CONNECTED | PF_HELD, floor: 0, x: 1.5, z: -2.5,
+        yaw: 16384, pitch: -4096, grabs: 1, struggle: 127 / 255, struggleLeft: 90 / 120,
       }],
       entity: { state: 5, floor: 0, x: 10, z: -10, yaw: 32768, feeding: true },
     },
@@ -227,19 +227,19 @@ describe('decodeServer on bad input', () => {
     expect(distinct.size).toBeGreaterThanOrEqual(150)
   })
 
-  it('decodes several players at the 11-byte stride, with and without the entity', () => {
+  it('decodes several players at the 14-byte stride, with and without the entity', () => {
     const head = '82 2c010000 02 df01 00 02 02 02 3c 2a000000 ff 03'
     const players = [
-      '01 03 00 9001 2003 0100 0200',
-      '02 14 01 70fe e0fc 0080 00c0',
-      '03 60 02 ff7f 0080 ffff ff3f',
+      '01 03 00 9001 2003 0100 0200 00 00 00',
+      '02 14 01 70fe e0fc 0080 00c0 02 00 00',
+      '03 e0 02 ff7f 0080 ffff ff3f 01 ff 78',
     ].join(' ')
     const expected = {
       ...header, breakers: 2, needed: 2, doors: { gate: false, exit: true }, hold: 60,
       players: [
-        { id: 1, flags: 3, floor: 0, x: 1, z: 2, yaw: 1, pitch: 2 },
-        { id: 2, flags: 20, floor: 1, x: -1, z: -2, yaw: 32768, pitch: -16384 },
-        { id: 3, flags: 96, floor: 2, x: 81.9175, z: -81.92, yaw: 65535, pitch: 16383 },
+        { id: 1, flags: 3, floor: 0, x: 1, z: 2, yaw: 1, pitch: 2, grabs: 0, struggle: 0, struggleLeft: 0 },
+        { id: 2, flags: 20, floor: 1, x: -1, z: -2, yaw: 32768, pitch: -16384, grabs: 2, struggle: 0, struggleLeft: 0 },
+        { id: 3, flags: 224, floor: 2, x: 81.9175, z: -81.92, yaw: 65535, pitch: 16383, grabs: 1, struggle: 1, struggleLeft: 1 },
       ],
     }
     expect(decodeServer(hex(`${head} ${players} 01 04 02 b004 50fb 3412`))).toEqual({

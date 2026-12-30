@@ -41,6 +41,9 @@ function blendPlayer(out: PlayerSnap, a: PlayerSnap, b: PlayerSnap, k: number): 
   out.z = lerp(a.z, b.z, t)
   out.yaw = lerpYaw(a.yaw, b.yaw, t)
   out.pitch = lerp(a.pitch, b.pitch, t)
+  out.grabs = a.grabs
+  out.struggle = a.struggle
+  out.struggleLeft = a.struggleLeft
 }
 
 function blendEntity(out: EntitySnap, a: EntitySnap, b: EntitySnap, k: number): void {
@@ -174,7 +177,7 @@ export class SnapshotBuffer {
   }
 
   private slot(i: number): PlayerSnap {
-    this.pool[i] ??= { id: 0, flags: 0, floor: 0, x: 0, z: 0, yaw: 0, pitch: 0 }
+    this.pool[i] ??= { id: 0, flags: 0, floor: 0, x: 0, z: 0, yaw: 0, pitch: 0, grabs: 0, struggle: 0, struggleLeft: 0 }
     return (this.view.players[i] = this.pool[i]!)
   }
 }

@@ -1,6 +1,8 @@
 /** What is on screen during play: the time and the objective, the others, stamina, and the ring while holding on to something. */
 import { settings } from '../game/settings'
-import { rule, STAMINA } from './layout'
+import { ESCAPES } from '../net/codec'
+import { CROUCH_NOISE, SPRINT_NOISE, WAKE_RADIUS, WALK_NOISE } from '../sim/noise'
+import { NOISE_SIDE, rule, STAMINA } from './layout'
 import { BLOOD, EXIT_SIGN, fade, FONT, INK, LAST_SECONDS, LINE, NIGHT, Z } from './theme'
 
 const LOW_STAMINA = 0.25
@@ -9,11 +11,16 @@ const OBJECTIVE_MS = 6000
 /** How long the objective then takes to shrink into the pips. */
 const OBJECTIVE_GOES_MS = 400
 const LINES = { objective: 'Find the breakers. Power the exit.', exit: 'EXIT OPEN — find the green sign' }
+/** Not a line, but the objective on its way out. */
+const GOING = ''
 /** How long the full ring takes to go once the breaker is thrown. */
 const HOLD_DONE_MS = 400
 /** Steps in which the bar and the ring move. */
 const STEPS = 200
 const RING = 100
+/** The noise meter's bar ends at a run's reach, and is cut where the quieter steps end. */
+const REACH = [CROUCH_NOISE, WALK_NOISE, SPRINT_NOISE] as const
+const NOISE_WORDS = ['Silent', 'Quiet', 'Walking', 'Running'] as const
 
 const SHADE = fade(NIGHT, 0.6)
 
@@ -52,8 +59,12 @@ ${rule('#hud-line', 'line')}
 #hud-line { color: ${INK}; text-align: center; white-space: nowrap; text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; }
 #hud-line.going { opacity: 0; transform: translate(40px, -24px) scale(0.2); transition: transform ${OBJECTIVE_GOES_MS}ms ease-in, opacity ${OBJECTIVE_GOES_MS}ms ease-in; }
 ${rule('#hud-stamina', 'stamina')}
-#hud-stamina { display: grid; grid-template-columns: ${STAMINA.sign}px ${STAMINA.bar}px; gap: ${STAMINA.gap}px; align-items: center; }
+#hud-stamina { display: grid; grid-template-columns: ${STAMINA.sign}px ${STAMINA.bar}px ${STAMINA.sign}px; gap: ${STAMINA.gap}px; align-items: center; }
 #hud-stamina svg { opacity: 0.7; }
+/* Escapes left. No pips, which are breakers, and no dots, which are people. */
+#hud-escapes { display: flex; gap: 4px; }
+#hud-escapes i { box-sizing: border-box; width: 5px; height: 12px; border: 1px solid currentColor; transform: skewX(-14deg); box-shadow: 0 0 0 1px ${SHADE}; opacity: 0.5; }
+#hud-escapes .left { background: currentColor; opacity: 0.85; }
 #hud-track { position: relative; height: 6px; background: ${fade(NIGHT, 0.85)}; outline: 1px solid ${fade(LINE, 0.4)};
   box-shadow: 0 0 0 3px ${SHADE}; }
 #hud-track::before, #hud-track::after { content: ''; position: absolute; top: -4px; bottom: -4px; width: 1px; background: currentColor; opacity: 0.7; }
@@ -66,6 +77,22 @@ ${rule('#hud-stamina', 'stamina')}
 #hud-stamina.winded svg { color: ${BLOOD}; opacity: 1; }
 #hud-stamina.winded { animation: hud-winded 300ms ease-out; }
 @keyframes hud-winded { 0%, 100% { opacity: 1; } 40% { opacity: 0.25; } }
+${rule('#hud-noise', 'noise')}
+#hud-noise { display: grid; grid-template-columns: ${NOISE_SIDE}px ${STAMINA.bar}px ${NOISE_SIDE}px; gap: ${STAMINA.gap}px; align-items: center; }
+#hud-noise svg { justify-self: end; opacity: 0.7; filter: drop-shadow(0 0 1px ${NIGHT}) drop-shadow(0 0 2px ${NIGHT}); }
+#hud-noise path { opacity: 0.25; transition: opacity 120ms ease-out; }
+#hud-noise path.on { opacity: 1; }
+#hud-reach { display: grid; grid-template-columns: ${REACH.map((r, i) => `${r - (REACH[i - 1] ?? 0)}fr`).join(' ')}; gap: 3px; }
+#hud-reach i { height: 4px; background: ${fade(NIGHT, 0.85)}; outline: 1px solid ${fade(LINE, 0.4)}; box-shadow: 0 0 0 3px ${SHADE}; transition: background-color 120ms ease-out; }
+#hud-reach .on { background: ${fade(LINE, 0.7)}; }
+#hud-metres { font-size: 13px; line-height: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; opacity: 0.7;
+  text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; }
+/* Far enough to wake it: brighter, bolder and boxed in. */
+#hud-noise.loud { color: ${INK}; }
+#hud-noise.loud svg { opacity: 1; }
+#hud-noise.loud #hud-reach { outline: 1px solid ${INK}; outline-offset: 3px; }
+#hud-noise.loud .on { background: ${INK}; }
+#hud-noise.loud #hud-metres { opacity: 1; font-weight: 600; }
 ${rule('#hud-hold', 'hold')}
 #hud-hold { text-align: center; color: ${INK}; text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; }
 #hud-hold.done { opacity: 0; transition: opacity ${HOLD_DONE_MS - 100}ms ease-out 100ms; }
@@ -74,7 +101,7 @@ ${rule('#hud-hold', 'hold')}
   border: 1px solid currentColor; border-radius: 4px; font-size: 13px; opacity: 0.8; }
 /* Where the pause sheet would cut through them. The time is on the sheet as well. */
 @media (max-width: 940px) { #hud.paused > div:not(#hud-strip) { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { #hud-stamina.winded { animation: none; } #hud > div, #hud-line.going, #hud-fill { transition: none; } #hud-hold.done { opacity: 1; transition: none; } }
+@media (prefers-reduced-motion: reduce) { #hud-stamina.winded { animation: none; } #hud > div, #hud-line.going, #hud-fill, #hud-noise path, #hud-reach i { transition: none; } #hud-hold.done { opacity: 1; transition: none; } }
 `
 
 const SIGN = EXIT_SIGN.map((line) => `<polyline points="${line.join(' ')}"/>`).join('')
@@ -82,6 +109,9 @@ const SIGN = EXIT_SIGN.map((line) => `<polyline points="${line.join(' ')}"/>`).j
 const BREAKER = '<svg viewBox="0 0 10 14" width="10" height="14" fill="currentColor"><path d="M6.8 0L.8 8h3.4L3 14l6.2-8.4H5.6z"/></svg>'
 const RUNNER = `<svg viewBox="0 0 14 14" width="${STAMINA.sign}" height="${STAMINA.sign}" fill="none" stroke="currentColor" stroke-width="1.4"
  stroke-linecap="round" stroke-linejoin="round"><circle cx="9.6" cy="2" r="1.1"/><path d="M3 6l2.2-1.8 2.8.4 1.6 2.2 2.4-.4M8 4.6L6 8.2l2.8 1.6-.6 3.2M6 8.2l-1.4 2.4-3.2.2"/></svg>`
+/** A step, and how far it goes. */
+const SOUND = `<svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"
+ stroke-linecap="round"><circle cx="2" cy="7" r="1.2" fill="currentColor" stroke="none"/><path d="M5 5a3.4 3.4 0 010 4"/><path d="M8 3.2a6.6 6.6 0 010 7.6"/><path d="M11 1.4a10 10 0 010 11.2"/></svg>`
 const MIC = `<svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.25"
  stroke-linecap="round" stroke-linejoin="round"><path d="M7 1a2 2 0 012 2v3a2 2 0 01-4 0V3a2 2 0 012-2zM3 6.2a4 4 0 008 0M7 10.2V13"/><path class="slash" d="M2 1.5l10 11"/></svg>`
 const HTML = `<style>${CSS}</style>
@@ -93,7 +123,8 @@ const HTML = `<style>${CSS}</style>
 <div id="hud-hold" hidden><svg viewBox="0 0 44 44" width="44" height="44" fill="none" stroke="currentColor"><circle cx="22" cy="22" r="20.5" opacity="0.35"/><circle id="hud-ring" cx="22" cy="22" r="20.5" stroke-width="3" pathLength="${RING}" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg></div>
 <div id="hud-hint" hidden>E</div>
 <div id="hud-voice" hidden>${MIC}<span id="hud-voice-word"></span></div>
-<div id="hud-stamina" hidden>${RUNNER}<div id="hud-track"><div id="hud-fill"></div></div></div>`
+<div id="hud-noise" role="img" hidden>${SOUND}<div id="hud-reach"><i></i><i></i><i></i></div><span id="hud-metres"></span></div>
+<div id="hud-stamina" hidden>${RUNNER}<div id="hud-track"><div id="hud-fill"></div></div><div id="hud-escapes"></div></div>`
 
 export type MateState = 'alive' | 'out' | 'escaped'
 export type VoiceState = 'off' | 'live' | 'muted' | 'speaking'
@@ -108,6 +139,12 @@ export interface HudView {
   /** Whether sprinting is out until some of it is back. */
   winded: boolean
   sprinting: boolean
+  /** Metres that the player's own noise carries; null hides the meter. */
+  noise?: number | null
+  /** How often they can still break free of it this round. */
+  escapes?: number
+  /** Whom it has hold of, if it is somebody else. */
+  held?: string | null
   /** How many breakers open the exit, 0 for no objective, and how many are thrown. */
   needed: number
   thrown: number
@@ -146,6 +183,9 @@ export class Hud {
   private readonly strip = this.part('hud-strip')
   private readonly stamina = this.part('hud-stamina')
   private readonly fill = this.part('hud-fill')
+  private readonly noise = this.part('hud-noise')
+  private readonly metres = this.part('hud-metres')
+  private readonly escapes = this.part('hud-escapes')
   private readonly hold = this.part('hud-hold')
   private readonly ring = this.root.querySelector('#hud-ring')!
   private readonly hint = this.part('hud-hint')
@@ -156,13 +196,15 @@ export class Hud {
   private left: number | null = null
   /** Whether each part of the stamina bar's look is on, as bits. */
   private look = 0
+  private reach: number | null = null
+  private lives = 0
   private needed = 0
   private thrown = 0
   /** How the others are, as one number. */
   private team = 0
   private mic: VoiceState | null = null
   private goal: 'pips' | 'sign' | null = null
-  private said: keyof typeof LINES | 'going' | null = null
+  private said: string | null = null
   private startedAt = -Infinity
   private openedAt = -Infinity
   private doneAt = -Infinity
@@ -181,6 +223,8 @@ export class Hud {
     this.showLine(v)
     this.showTeam(v.mates)
     this.showStamina(v)
+    this.showNoise(v.noise ?? null)
+    this.showEscapes(v.escapes ?? 0)
     this.showHold(v)
     this.showVoice(v.voice ?? null)
   }
@@ -237,17 +281,18 @@ export class Hud {
     this.sign.hidden = goal !== 'sign'
   }
 
-  private showLine({ now, timeLeftS, needed, exitOpen }: HudView): void {
+  private showLine({ now, timeLeftS, needed, exitOpen, held }: HudView): void {
     const age = now - this.startedAt
     const said = timeLeftS === null || !needed ? null
-      : exitOpen ? (now - this.openedAt < EXIT_WORD_MS ? 'exit' : null)
-      : age < OBJECTIVE_MS ? 'objective'
-      : age < OBJECTIVE_MS + OBJECTIVE_GOES_MS && !settings.reduceIntensity ? 'going' : null
+      : held ? `${held} is held`
+      : exitOpen ? (now - this.openedAt < EXIT_WORD_MS ? LINES.exit : null)
+      : age < OBJECTIVE_MS ? LINES.objective
+      : age < OBJECTIVE_MS + OBJECTIVE_GOES_MS && !settings.reduceIntensity ? GOING : null
     if (said === this.said) return
     this.said = said
     this.line.hidden = said === null
-    this.line.classList.toggle('going', said === 'going')
-    if (said && said !== 'going') this.line.textContent = LINES[said]
+    this.line.classList.toggle('going', said === GOING)
+    if (said && said !== GOING) this.line.textContent = said
   }
 
   private showTeam(mates: HudView['mates']): void {
@@ -282,6 +327,25 @@ export class Hud {
     this.stamina.classList.toggle('low', (look & 1) !== 0)
     this.stamina.classList.toggle('winded', winded)
     this.stamina.classList.toggle('full', (look & 4) !== 0)
+  }
+
+  private showNoise(metres: number | null): void {
+    if (metres === this.reach) return
+    this.reach = metres
+    this.noise.hidden = metres === null
+    if (metres === null) return
+    const step = REACH.filter((r) => metres >= r).length
+    for (const list of [this.noise.querySelectorAll('path'), this.noise.querySelectorAll('i')]) list.forEach((part, i) => part.classList.toggle('on', i < step))
+    this.noise.classList.toggle('loud', metres > WAKE_RADIUS)
+    this.metres.textContent = `${metres} m`
+    this.noise.setAttribute('aria-label', `${NOISE_WORDS[step]}: heard from ${metres} m`)
+  }
+
+  private showEscapes(left: number): void {
+    if (left === this.lives && this.escapes.childElementCount) return
+    this.lives = left
+    count(this.escapes, ESCAPES)
+    for (let i = 0; i < ESCAPES; i++) this.escapes.children[i]!.className = i < left ? 'left' : ''
   }
 
   private showHold({ hold, timeLeftS, now }: HudView): void {

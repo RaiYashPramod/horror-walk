@@ -1,6 +1,6 @@
 /** The sound of the game: one graph, built once, that plays whatever `update` and `oneShot` say is happening. */
 import { Vector3 } from 'three/webgpu'
-import { ENTITY_DORMANT, ENTITY_FEEDING, ENTITY_HUNT, MAX_PLAYERS } from '../net/codec'
+import { ENTITY_DORMANT, ENTITY_FEEDING, ENTITY_HOLDING, ENTITY_HUNT, ENTITY_WINDED, MAX_PLAYERS } from '../net/codec'
 import { EYE_STAND, toScene } from '../render/coords'
 import { CATCH_MS } from '../game/catchScene'
 import type { Vec2 } from '../sim/types'
@@ -32,6 +32,8 @@ export interface AudioView {
   others: readonly Walker[]
   entity: HeardEntity | null
   lightStage: number
+  /** The player asked for less: what is there to startle is turned down. */
+  soft?: boolean
 }
 
 export type OneShot =
@@ -40,6 +42,8 @@ export type OneShot =
   | 'catchSting' | 'catchStingSoft' | 'catchRest' | 'catchOver'
   /** Somebody else caught, at a place, or its softer form; and the end of that, early or not. */
   | 'catchFar' | 'catchFarSoft' | 'catchFarOver'
+  /** It takes hold of somebody, each press against that, and their breaking free; or the softer forms. Another's have a place. */
+  | 'grab' | 'grabSoft' | 'strain' | 'strainSoft' | 'shove' | 'shoveSoft'
 
 export interface EngineOptions {
   /** `equalpower` costs next to nothing; `HRTF` also tells front from back. */
@@ -67,6 +71,11 @@ const HUSH_LEVEL = 0.04
 const HUSH_TAU = 0.012
 /** 12 dB less where it is heard: the compressor gives some of it back. */
 const SOFT_LEVEL = 0.045
+/** For the sounds that startle less than a scream. */
+const CALM_LEVEL = 0.35
+/** Metres within which its charge and its loss of breath are heard: further than its steps, for they are the warning. */
+const WARNING_REACH = 34
+const WHEEZE_MS = 1700
 /** Another's catch: 6 dB under one's own, carrying further than other sounds, and dull once round some corners. */
 const FAR_LEVEL = 0.5
 const FAR_REACH = 40
@@ -113,6 +122,9 @@ export class AudioEngine {
   private readonly beastStride = new Rhythm()
   private readonly pulse = new Rhythm()
   private readonly meal = new Rhythm()
+  private readonly gasps = new Rhythm()
+  /** What it was doing in the last frame; null if there was nothing of it to hear. */
+  private was: number | null = null
   private leftFoot = false
   private mealGap = 200
   private strayIn: number
@@ -306,11 +318,29 @@ export class AudioEngine {
         this.far.stop(now)
         this.farShriek.stop(now)
         break
+      case 'grab':
+      case 'grabSoft':
+        this.playNear(this.sting, S.GRAB, kind === 'grab' ? 0.9 : CALM_LEVEL, at)
+        break
+      case 'strain':
+      case 'strainSoft':
+        this.play(this.own, S.STRAIN, (kind === 'strain' ? 0.55 : CALM_LEVEL * 0.6) * this.vary(0.15), this.vary(0.12))
+        break
+      case 'shove':
+      case 'shoveSoft':
+        this.playNear(this.sting, S.SHOVE, kind === 'shove' ? 0.95 : CALM_LEVEL, at)
+        break
       case 'escaped':
         this.play(this.sting, S.ESCAPED_DOOR, 0.7)
         this.play(this.sting, S.ESCAPED_AIR, 1)
         break
     }
+  }
+
+  /** In the player's own hands, or else where it happened. */
+  private playNear(pool: VoicePool, r: S.Recipe, level: number, at?: Vec2): void {
+    if (at) this.playAt(this.far, r, at, level, WARNING_REACH, MOUTH)
+    else this.play(pool, r, level, this.small ? 1.3 : 1)
   }
 
   private playFar(at: Vec2, now: number, soft: boolean): void {
@@ -339,7 +369,7 @@ export class AudioEngine {
     }
   }
 
-  private updateEntity(dtMs: number, { me, entity, lightStage }: AudioView): void {
+  private updateEntity(dtMs: number, { me, entity, lightStage, soft = false }: AudioView): void {
     const now = this.ctx.currentTime
     const d = entity ? this.distance(entity.pos) : null
     const { threat } = this
@@ -355,9 +385,11 @@ export class AudioEngine {
 
     const feeding = awake && entity.state === ENTITY_FEEDING
     const hunting = awake && entity.state === ENTITY_HUNT
+    const winded = awake && entity.state === ENTITY_WINDED
+    const holding = awake && entity.state === ENTITY_HOLDING
     const near = awake ? heard(d!, ENTITY_REACH) : 0
     if (entity) toScene(entity.pos, MOUTH, this.spot)
-    this.breath.update(now, hunting ? 0.75 * near : feeding ? 0.22 * near : 0, threat.lowpassHz + 200, this.spot)
+    this.breath.update(now, hunting ? 0.75 * near : winded || holding ? 0.4 * near : feeding ? 0.22 * near : 0, threat.lowpassHz + 200, this.spot)
 
     if (this.beastStride.due(dtMs, awake && entity.moving ? entityStepMs(entity.state) : 0)) {
       this.leftFoot = !this.leftFoot
@@ -366,6 +398,13 @@ export class AudioEngine {
       this.playMuffled(this.beast, S.TREAD, entity!.pos, level, pitch)
       if (this.leftFoot) this.playMuffled(this.beast, S.DRAG, entity!.pos, level, this.vary(0.15))
     }
+
+    // What it has begun, and what it can no longer do: the player goes by these.
+    const calm = soft ? CALM_LEVEL : 1
+    if (hunting && this.was !== ENTITY_HUNT) this.playAt(this.beast, S.CHARGE, entity.pos, 1.5 * calm, WARNING_REACH, MOUTH, this.small ? 1.5 : 1)
+    if (winded && this.was === ENTITY_HUNT) this.playAt(this.beast, S.SPENT, entity.pos, 1.3 * calm, WARNING_REACH, MOUTH, this.small ? 1.4 : 1)
+    this.was = entity?.state ?? null
+    if (this.gasps.due(dtMs, winded ? WHEEZE_MS : 0)) this.playAt(this.beast, S.WHEEZE, entity!.pos, 0.9 * calm, ENTITY_REACH, MOUTH, this.vary(0.08))
 
     if (this.meal.due(dtMs, feeding ? this.mealGap : 0)) {
       this.mealGap = 170 + 330 * this.random()

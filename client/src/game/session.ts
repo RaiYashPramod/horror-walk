@@ -127,6 +127,11 @@ export class Session {
     return seen
   }
 
+  /** Whether the player's last step got them anywhere. */
+  get moved(): boolean {
+    return this.predictor?.moved ?? false
+  }
+
   /** How far the present is between the last two steps, for `predictor.renderPos`. */
   alpha(): number {
     return this.loop.alpha()

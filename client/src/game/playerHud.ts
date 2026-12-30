@@ -6,6 +6,7 @@ import { MallMap } from '../sim/map'
 import { Hud, type HudView, type MateState } from '../ui/hud'
 import { Minimap, type MinimapView } from '../ui/minimap'
 import { PauseMenu } from '../ui/pause'
+import { StrugglePrompt, type StruggleView } from '../ui/struggle'
 import { Explored } from './explored'
 
 const LOOK_MS = 200
@@ -20,6 +21,7 @@ export class PlayerHud {
   readonly pause = new PauseMenu()
   readonly view: View
   private readonly minimap: Minimap
+  private readonly prompt: StrugglePrompt
   /** Reused from frame to frame. */
   private readonly mates: View['mates'] = []
   private lookedAt = -Infinity
@@ -30,11 +32,13 @@ export class PlayerHud {
   constructor(private readonly input: InputSource) {
     this.hud = new Hud({ touch: input instanceof TouchInput })
     this.minimap = new Minimap(document.body)
+    this.prompt = new StrugglePrompt(input instanceof TouchInput)
+    input.onStruggle(() => this.prompt.press(this.view.now))
     this.minimap.show(false)
     input.setMapShown(false)
     this.view = {
       now: 0, timeLeftS: null, stamina: null, winded: false, sprinting: false, hold: null, needed: 0, thrown: 0, exitOpen: false,
-      mates: [], breakers: [], voice: null,
+      mates: [], breakers: [], voice: null, noise: null, escapes: 0, held: null,
       map: NOWHERE, explored: new Explored(NOWHERE), me: { pos: { x: 0, z: 0 }, yaw: 0 }, exitSeen: false, doors: { gate: false, exit: false },
     }
     input.onPause(() => this.pause.open())
@@ -96,12 +100,18 @@ export class PlayerHud {
     view.hold = breaker < 0 ? null : progress
   }
 
+  /** While the player is held; null when they are not. */
+  setStruggle(view: StruggleView | null): void {
+    this.prompt.update(view, this.view.now)
+  }
+
   /** Puts everything away, the menu too. For when no more frames will come. */
   off(): void {
     const { view } = this
     this.pause.close()
     this.hud.setHint(false)
-    view.timeLeftS = view.stamina = view.hold = view.voice = null
+    view.timeLeftS = view.stamina = view.hold = view.voice = view.noise = view.held = null
+    this.setStruggle(null)
     view.mates.length = 0
     this.update(false)
   }
@@ -129,6 +139,7 @@ export class PlayerHud {
   dispose(): void {
     this.hud.dispose()
     this.minimap.dispose()
+    this.prompt.dispose()
     this.pause.dispose()
   }
 
