@@ -58,7 +58,17 @@ exactly what is in the address bar, such as `https://horror-walk.up.railway.app`
 | `MALL_ORIGINS` | the page's own host | origins whose pages may connect, separated by commas. Programs that send no `Origin` are always let in |
 | `MALL_MAX_PER_ADDR` | `8` | game connections that one address may have at a time |
 | `MALL_TRUST_PROXY` | off | `1`: take the client's address from `Fly-Client-IP`, else from the first entry of `X-Forwarded-For` |
+| `MALL_TURN_URLS`, `MALL_TURN_USERNAME`, `MALL_TURN_CREDENTIAL` | none | TURN servers for voice, separated by commas, and the login for them: all three or none |
+| `MALL_CF_TURN_KEY_ID`, `MALL_CF_TURN_API_TOKEN` | none | a Cloudflare TURN key: the server fetches short-lived logins with it. Both or neither |
 | `MALL_STATS` | off | `1`: the cost of a tick, once a minute, in the log |
+
+### Voice
+
+Voice works without any of these for players whose networks let them reach each other. Others, often those on mobile data,
+need a TURN server: [voice.md](voice.md#turn-servers) has the steps. Set the variables where the platform keeps secrets,
+never in a file in the repository. To check: `curl https://<address>/ice` must list a `turn:` address. Whoever can open
+that address can use the TURN server for as long as the login lasts, so set a spending limit with the provider if it has
+one.
 
 ### `MALL_TRUST_PROXY`
 

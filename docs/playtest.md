@@ -37,9 +37,10 @@ still comes without notice.
 | Throw a breaker | hold E | hold the hand button |
 | Torch | F | torch button |
 | Large map | hold Tab | tap the small map; the cross closes it |
-| Menu: sound, look speed, quality, reduce intensity, leave | Esc | pause button beside the map |
+| Menu: sound, look speed, quality, reduce intensity, voice, leave | Esc | pause button beside the map |
 | Watch another player once out | Q / E | tap the left or right third |
-| Mute | M | — |
+| Mute the microphone | V | microphone button |
+| Mute the game | M | — |
 
 **The menu does not pause the game.** The ghost goes on.
 
@@ -68,7 +69,7 @@ It prints addresses such as `http://192.168.1.20:8788/` for the other phones and
 it can open them and join**, and the game then listens on every network this Mac is on, a VPN too, not only the Wi-Fi. macOS may ask whether `node` may accept incoming connections: allow it.
 
 That address is plain HTTP, and browsers keep a few things for secure pages (HTTPS): phones cannot use the
-**microphone** there, so voice chat, when it comes, will need the game hosted over HTTPS. For the same reason the
+**microphone** there, so whoever plays that way hears the others but cannot speak; for voice both ways the game has to be hosted over HTTPS. For the same reason the
 screen of somebody who only watches may go to sleep, and phones get the WebGL2 picture.
 
 To play with people on other networks, put the game online: [deploy.md](deploy.md).

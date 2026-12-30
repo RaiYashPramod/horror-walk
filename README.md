@@ -56,7 +56,15 @@ With `--lan`, anyone on any network this machine is on can join.
 | Large map | hold Tab | tap the small map |
 | Menu | Esc | pause button |
 | Watch another player once caught | Q / E | tap the left or right third |
-| Mute | M | |
+| Mute the microphone | V | microphone button |
+| Mute the game | M | |
+
+### Voice
+
+You hear the others by voice, louder the nearer they are and dull through walls; past 15 m not at all. Whoever is caught
+hears everybody, but only others who are out hear them. The browser asks for the microphone as you come in. Say no and
+you still hear the others. Voice can be turned off in the menu. On a phone it needs an `https://` address. The browsers
+connect to each other directly, so **players can learn each other's IP address**: [docs/voice.md](docs/voice.md).
 
 More in [docs/playtest.md](docs/playtest.md).
 
@@ -68,7 +76,7 @@ More in [docs/playtest.md](docs/playtest.md).
 | `server/` | the game server: Node.js and TypeScript with no build step; it decides everything that happens |
 | `shared/` | the [wire protocol](shared/protocol.md), sample mazes and test vectors that both sides are tested against |
 | `tools/` | scripts to run the game, bots, checks, and the Blender scripts that make the models |
-| `docs/` | [playtest guide](docs/playtest.md), [deployment](docs/deploy.md) |
+| `docs/` | [playtest guide](docs/playtest.md), [deployment](docs/deploy.md), [voice](docs/voice.md) |
 
 To work on the client, run `tools/run.sh` (the server) and `pnpm -C client dev` side by side.
 
@@ -79,7 +87,7 @@ To work on the client, run `tools/run.sh` (the server) and `pnpm -C client dev` 
 
 Against a running server that nobody is playing on:
 
-    node tools/smoke.mjs          # joining, moving, being turned away
+    node tools/smoke.mjs          # joining, moving, signalling, being turned away
     node tools/cheat.mjs          # a client that cheats gets nowhere
     node tools/bot.mjs 3          # three bots to play with
 
@@ -96,5 +104,5 @@ A playable prototype.
 - One lobby of up to four players per server, kept in memory. No accounts, no private rooms.
 - **Not hardened for open public hosting.** The ghost's position is sent to every client, so a modified client can see
   it. Share the address with people you know.
-- No voice chat, reviving or power-ups yet.
+- No reviving or power-ups yet.
 - iPhone Safari is best-effort, and it has not been played on a real phone yet.

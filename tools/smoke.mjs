@@ -3,7 +3,7 @@
 // Exits 2 if somebody is already there, unless given --force.
 import { spawn } from 'node:child_process';
 import { refuseIfFull, refuseIfOccupied } from './lib/occupied.mjs';
-import { decodeSnapshot, MAP_DATA, MapReader, PONG, REJECT, ROSTER, SNAPSHOT, VERSION, WELCOME } from './lib/proto.mjs';
+import { decodeSnapshot, encodeSignal, MAP_DATA, MapReader, PONG, REJECT, ROSTER, SIGNAL_FROM, SNAPSHOT, VERSION, WELCOME } from './lib/proto.mjs';
 
 const PORT = process.env.MALL_PORT ?? '8787';
 const HTTP = `http://127.0.0.1:${PORT}/`;
@@ -108,6 +108,19 @@ if (process.argv[2] === 'victim') {
     await sleep(200);
     const pong = clients[0].of(PONG);
     check(pong.length === 1 && viewOf(pong[0]).getUint32(1, true) === 7 && viewOf(pong[0]).getUint32(5, true) === 1000, 'ping is answered');
+
+    // Setting up voice: an offer one way, an answer the other, and nobody else hears of it.
+    const words = (text) => new TextEncoder().encode(text);
+    const signals = (c) => c.of(SIGNAL_FROM).map((m) => `${m.bytes[1]}:${new TextDecoder().decode(m.bytes.subarray(2))}`).join();
+    clients[0].ws.send(encodeSignal(1, words('offer')));
+    await sleep(200);
+    clients[1].ws.send(encodeSignal(0, words('answer')));
+    await sleep(200);
+    check(signals(clients[1]) === '0:offer' && signals(clients[0]) === '1:answer', 'two players exchange signals, each under their own id');
+    check(signals(clients[2]) === '', 'and a third hears nothing of them');
+    const ice = await fetch(`${HTTP}ice`);
+    const { iceServers } = await ice.json();
+    check(ice.headers.get('cache-control') === 'no-store' && iceServers.some((s) => s.urls.some((u) => u.startsWith('stun:'))), 'GET /ice names a STUN server');
 
     clients.forEach((c) => { c.got = []; });
     const t0 = performance.now();
