@@ -121,9 +121,10 @@ export class PlayerHud {
 
   /**
    * `playing` is whether the player is in the maze, in their own skin: the map is theirs only then. `cut` takes that
-   * away without a fade, for a scene that is to have the whole screen from its first frame.
+   * away without a fade, for a scene that is to have the whole screen from its first frame. `steering`: whether their
+   * controls do anything, as they also do in the lobby.
    */
-  update(playing: boolean, cut = false): void {
+  update(playing: boolean, cut = false, steering = playing): void {
     const { view } = this
     if (playing && view.now - this.lookedAt >= LOOK_MS) {
       this.lookedAt = view.now
@@ -133,6 +134,7 @@ export class PlayerHud {
     for (let i = 0; i < view.breakers.length; i++) if (view.breakers[i]!.thrown) view.thrown++
     view.exitOpen = view.doors.exit
     this.hud.update(view)
+    this.hud.setControls(steering && !cut ? (this.input.hint ?? null) : null)
     this.pause.showTime(view.timeLeftS)
     const mapped = playing && !this.pause.isOpen
     this.showMap(mapped, cut)

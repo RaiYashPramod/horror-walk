@@ -109,6 +109,10 @@ export function setVignette(level: number, red = true): void {
   edge.style.opacity = String(step / EDGE_STEPS)
 }
 
+/** Debug text, so many pixels from the top and the left. */
+export const readoutStyle = (top: number, left: number): string =>
+  `position:fixed;top:calc(${top}px + env(safe-area-inset-top, 0px));left:calc(${left}px + env(safe-area-inset-left, 0px));z-index:${Z.readout};pointer-events:none;color:#8fa6a4;font:12px/1.4 ui-monospace,monospace`
+
 /** One line of debug text in the top-left corner; null removes it. */
 export function setReadout(text: string | null): void {
   let line = document.getElementById('readout')
@@ -119,8 +123,7 @@ export function setReadout(text: string | null): void {
   if (!line) {
     line = document.createElement('div')
     line.id = 'readout'
-    line.style.cssText =
-      `position:fixed;top:calc(8px + env(safe-area-inset-top, 0px));left:calc(8px + env(safe-area-inset-left, 0px));z-index:${Z.readout};pointer-events:none;color:#8fa6a4;font:12px/1.4 ui-monospace,monospace`
+    line.style.cssText = readoutStyle(8, 8)
     document.body.append(line)
   }
   line.textContent = text

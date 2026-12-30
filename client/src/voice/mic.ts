@@ -14,21 +14,31 @@ export async function openMic(): Promise<Source> {
   return { stream, close: () => release(stream) }
 }
 
+/** The browser's word on the microphone: 'prompt', 'granted' or 'denied', or why there is none. */
+export interface MicPermission { readonly state: string; mayPrompt(): boolean }
+
 /**
  * Whether opening the microphone may put a question to the player. Until the browser has said, and where it cannot say, it
  * may. One that was refused for good is refused without a question.
  */
-export function watchPrompt(): () => boolean {
-  if (!(navigator.mediaDevices as MediaDevices | undefined)) return () => false
+export function watchPrompt(): MicPermission {
+  if (!(navigator.mediaDevices as MediaDevices | undefined)) return { state: 'no microphone here', mayPrompt: () => false }
+  let without = 'not said yet'
   let status: PermissionStatus | null = null
   void (async () => {
     try {
       status = await navigator.permissions.query({ name: 'microphone' as PermissionName })
     } catch {
       // Not every browser knows of this one.
+      without = 'cannot say'
     }
   })()
-  return () => status === null || status.state === 'prompt'
+  return {
+    get state() {
+      return status?.state ?? without
+    },
+    mayPrompt: () => status === null || status.state === 'prompt',
+  }
 }
 
 /** C, E, G and B above middle C, low enough to come through a wall. */

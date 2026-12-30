@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CatchScene } from '../src/game/catchDriver'
 import { startOnline } from '../src/game/online'
 import { settings } from '../src/game/settings'
-import { DesktopInput } from '../src/input/desktop'
+import { DesktopInput, DRAG_HINT } from '../src/input/desktop'
 import type { InputSource } from '../src/input/source'
 import { TouchInput } from '../src/input/touch'
 import { ClockSync } from '../src/net/clock'
@@ -18,6 +18,7 @@ import { TIERS } from '../src/render/tiers'
 import { World } from '../src/render/world'
 import { MallMap } from '../src/sim/map'
 import { mapParts, playerSnap, snapshot } from './fakeNet'
+import { FakePointer, type LockMode } from './fakePointer'
 
 const map = MallMap.parse(maze9)
 const net = vi.hoisted(() => ({ link: null as any, frame: (_: number) => {}, ended: () => {}, assets: null as any }))
@@ -1111,4 +1112,137 @@ it('opens no menu for an Esc in the middle of a struggle, and runs the time down
   for (let i = 0; i < 20; i++) frame(100)
   expect(painted()).toBeLessThan(0.65 * full)
   expect(painted()).toBeGreaterThan(0.35 * full)
+})
+
+describe('a player at a desk', () => {
+  let desk: HTMLElement
+  let hands: DesktopInput
+  let pointer: FakePointer
+  const veil = () => document.getElementById('enter-prompt')?.textContent ?? null
+  const menu = () => document.getElementById('pause')!.classList.contains('open')
+  const resume = () => document.querySelector<HTMLButtonElement>('#pause button')!.click()
+  const inTheLobby = () =>
+    tell({ t: 'snapshot', snap: snapshot((tick += 2), [playerSnap(0, at.x, at.z, { flags: PF_CONNECTED })], { phase: 0 }) })
+  /** As the player lives it: at 50 Hz, with whatever the browser has promised coming true in between. */
+  const wait = async (ms: number) => {
+    for (let t = 0; t < ms; t += 20) {
+      if (t % 60 === 0) inTheLobby()
+      frame(20)
+      for (let i = 0; i < 4; i++) await Promise.resolve()
+      // What must hold after every single frame.
+      frame(0)
+      if (!menu() && !document.getElementById('name-form')) expect([hands.active, veil() !== null], `after ${t} ms`).toContain(true)
+    }
+  }
+  const walks = () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }))
+    const { mz } = hands.sample(1)
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }))
+    return mz > 0
+  }
+  const visit = async (mode: LockMode) => {
+    game.dispose()
+    desk = document.body.appendChild(document.createElement('canvas'))
+    pointer = new FakePointer(desk, mode)
+    tick = 0
+    game = await startOnline({ canvas: document.createElement('canvas'), createInput: () => (hands = new DesktopInput(desk)) })
+    welcome()
+    sendMap(map)
+    await wait(500)
+    expect(veil()).toContain('Click to enter')
+  }
+  afterEach(() => {
+    pointer.dispose()
+    Reflect.deleteProperty(navigator, 'mediaDevices')
+    Reflect.deleteProperty(navigator, 'permissions')
+  })
+
+  const MODES: LockMode[] = [
+    'grants', 'missing', 'throws', 'silent', 'hangs', 'errorEvent', 'changeOnly', 'releases', 'blurs',
+    'NotSupportedError', 'SecurityError', 'NotAllowedError', 'WrongDocumentError',
+  ]
+  it.each(MODES)('is in half a second after the click, where the pointer: %s', async (mode) => {
+    await visit(mode)
+    desk.click()
+    await wait(500)
+    expect({ walks: walks(), menu: menu(), veil: veil() }).toEqual({ walks: true, menu: false, veil: null })
+  })
+
+  it.each(MODES)('is back half a second after Resume, where the pointer: %s', async (mode) => {
+    await visit(mode)
+    pointer.esc()
+    await wait(2000)
+    expect(menu()).toBe(true)
+    resume()
+    await wait(500)
+    // Whoever has not been warned yet has that to click away.
+    if (veil()) desk.click()
+    await wait(500)
+    const hint = document.getElementById('hud-controls')!
+    expect(hint.hidden ? null : hint.textContent).toBe(mode === 'grants' ? null : DRAG_HINT)
+    expect({ walks: walks(), menu: menu(), veil: veil() }).toEqual({ walks: true, menu: false, veil: null })
+    pointer.esc()
+    await wait(2000)
+    expect({ walks: walks(), menu: menu() }).toEqual({ walks: false, menu: true })
+    resume()
+    await wait(500)
+    expect({ walks: walks(), menu: menu(), veil: veil() }).toEqual({ walks: true, menu: false, veil: null })
+  })
+
+  it('is told to click where Resume comes too soon after Esc, and then is in, with the pointer', async () => {
+    await visit('grants')
+    desk.click()
+    await wait(1000)
+    pointer.esc()
+    await wait(400)
+    resume()
+    await wait(200)
+    expect([pointer.locked, menu(), veil()]).toEqual([false, false, expect.stringContaining('Click to enter')])
+    await wait(1000)
+    desk.click()
+    await wait(100)
+    expect([pointer.locked, walks(), veil()]).toEqual([true, true, null])
+  })
+
+  it('is not kept out by a question about the microphone that nobody answers', async () => {
+    const getUserMedia = vi.fn(() => new Promise(() => {}))
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+    Object.defineProperty(navigator, 'permissions', { value: { query: () => new Promise(() => {}) }, configurable: true })
+    await visit('grants')
+    // The first is spent on the question; the second is not, however quick.
+    desk.click()
+    await wait(100)
+    desk.click()
+    await wait(100)
+    expect([walks(), veil(), getUserMedia.mock.calls.length]).toEqual([true, null, 1])
+    expect(document.getElementById('hud-voice')!.textContent).toBe('Mic off')
+  })
+
+  it('shows how the controls stand only if the address asks for it', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    await visit('SecurityError')
+    expect(document.getElementById('input-debug')).toBeNull()
+    history.replaceState(null, '', '?inputdebug=1')
+    try {
+      await visit('SecurityError')
+      desk.click()
+      await wait(100)
+      const text = document.getElementById('input-debug')!.textContent
+      for (const part of ['free pointer: yes', 'last lock error: SecurityError', 'mic permission: no microphone here']) expect(text).toContain(part)
+    } finally {
+      history.replaceState(null, '', '/')
+    }
+  })
+
+  it('is in again after another name, and nothing keeps the click', async () => {
+    await visit('missing')
+    desk.click()
+    await wait(100)
+    const rename = [...document.querySelectorAll<HTMLButtonElement>('.screen button')].find((b) => b.textContent === 'Change name')!
+    rename.click()
+    expect(walks()).toBe(false)
+    document.querySelector('#name-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await wait(100)
+    expect([walks(), veil()]).toEqual([true, null])
+  })
 })

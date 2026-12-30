@@ -60,6 +60,9 @@ ${rule('#hud-top', 'timer')}
 ${rule('#hud-line', 'line')}
 #hud-line { color: ${INK}; text-align: center; white-space: nowrap; text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; }
 #hud-line.going { opacity: 0; transform: translate(40px, -24px) scale(0.2); transition: transform ${OBJECTIVE_GOES_MS}ms ease-in, opacity ${OBJECTIVE_GOES_MS}ms ease-in; }
+/* Under the line, and between the names or the marks for the others and the map. */
+#hud-controls { top: 92px; left: 50%; width: max-content; max-width: calc(100vw - 344px); transform: translateX(-50%); color: ${INK}; text-align: center; text-wrap: balance;
+  text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; }
 ${rule('#hud-stamina', 'stamina')}
 #hud-stamina { display: grid; grid-template-columns: ${STAMINA.sign}px ${STAMINA.bar}px ${STAMINA.sign}px; gap: ${STAMINA.gap}px; align-items: center; }
 #hud-stamina svg { opacity: 0.7; }
@@ -122,6 +125,7 @@ const HTML = `<style>${CSS}</style>
 <span id="hud-exit-sign" hidden><svg viewBox="0 0 14 14" width="14" height="14"
  fill="none" stroke="currentColor" stroke-width="1.25">${SIGN}</svg></span></div></div>
 <div id="hud-line" hidden></div>
+<div id="hud-controls" hidden></div>
 <div id="hud-hold" hidden><svg viewBox="0 0 44 44" width="44" height="44" fill="none" stroke="currentColor"><circle cx="22" cy="22" r="20.5" opacity="0.35"/><circle id="hud-ring" cx="22" cy="22" r="20.5" stroke-width="3" pathLength="${RING}" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg></div>
 <div id="hud-hint" hidden>E</div>
 <div id="hud-voice" hidden>${MIC}<span id="hud-voice-word"></span></div>
@@ -181,6 +185,7 @@ export class Hud {
   private readonly pips = this.part('hud-pips')
   private readonly row = this.part('hud-row')
   private readonly line = this.part('hud-line')
+  private readonly controls = this.part('hud-controls')
   private readonly sign = this.part('hud-exit-sign')
   private readonly strip = this.part('hud-strip')
   private readonly stamina = this.part('hud-stamina')
@@ -257,6 +262,13 @@ export class Hud {
   /** The key for something that takes one press. */
   setHint(visible: boolean): void {
     if (this.hint.hidden === visible) this.hint.hidden = !visible
+  }
+
+  /** What there is to know about the controls; null for nothing. */
+  setControls(text: string | null): void {
+    if (this.controls.hidden === (text === null)) return
+    this.controls.hidden = text === null
+    this.controls.textContent = text
   }
 
   /** While the pause sheet is open. */

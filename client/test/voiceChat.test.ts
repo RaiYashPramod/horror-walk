@@ -107,10 +107,8 @@ describe('the microphone', () => {
       getUserMedia.mockReturnValue(new Promise(() => {}))
       expect(voice.askFirst()).toBe(true)
       expect(getUserMedia).toHaveBeenCalledOnce()
-      // The other half of a double click, and then the next one, whether or not there is an answer.
-      await settle(200)
-      expect(voice.askFirst()).toBe(true)
-      await settle(400)
+      expect(voice.report).toEqual({ permission: state ?? 'cannot say', request: 'no answer yet' })
+      // Never another, whether or not there is an answer, and not for a question put again either.
       expect(voice.askFirst()).toBe(false)
       enter()
       expect(getUserMedia).toHaveBeenCalledOnce()
@@ -123,6 +121,19 @@ describe('the microphone', () => {
       expect(getUserMedia).not.toHaveBeenCalled()
       enter()
       expect(getUserMedia).toHaveBeenCalledOnce()
+    })
+
+    it('are two only if the question has just been put, and never again after that', async () => {
+      allow('prompt')
+      getUserMedia.mockReturnValue(new Promise(() => {}))
+      voice.askMic()
+      await settle(1000)
+      expect(voice.askFirst()).toBe(false)
+      const again = () => ((settings.mic = false), (settings.mic = true))
+      again()
+      expect([voice.askFirst(), voice.askFirst()]).toEqual([true, false])
+      again()
+      expect(voice.askFirst()).toBe(false)
     })
 
     it('are one if voice is off, or the question was put at Join', async () => {

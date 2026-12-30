@@ -2,6 +2,7 @@
 import { AudioScene, playCues } from '../audio/scene'
 import { Sound } from '../audio/sound'
 import { onSideTap } from '../input/sideTap'
+import { InputDebug } from '../input/debug'
 import { DesktopInput } from '../input/desktop'
 import type { InputSource } from '../input/source'
 import { TouchInput, turnScreen } from '../input/touch'
@@ -125,6 +126,9 @@ export async function startOnline(opts: {
   sound.onStart = (ctx, out) => voice.start(ctx, out)
   if (touch) touch.onMic = () => voice.toggleMute()
   if (input instanceof DesktopInput) input.beforeLock = () => voice.askFirst()
+  // `?inputdebug=1`: what the browser makes of the mouse and the microphone, in the corner and in the console.
+  const inputDebug =
+    input instanceof DesktopInput && new URLSearchParams(location.search).get('inputdebug') === '1' ? new InputDebug(input, () => voice.report) : null
   hud.view.doors = state.doors
   /** Whether nobody could stand at a place in the scene, which is simulation space with z turned about. */
   const blocked = (at: Vec2) => state.map?.circleBlocked({ x: at.x, z: -at.z }, RADIUS, state.doors) ?? true
@@ -432,13 +436,21 @@ export async function startOnline(opts: {
     // Only a refusal is asked about again; a lost connection is retried by itself.
     screens.onAction = shown.kind === 'reconnecting' ? reload : retry
     screens.show(shown)
+    const was = prompted
+    prompted = lost()
+    if (prompted && !was) promptedAt = now
+    setEnterPrompt(prompted, input.enterPrompt, true, told)
+  }
+
+  /**
+   * Whether the player could play, or has yet to come in, but the controls are dead and no menu says why: then the veil
+   * has to tell them what to do. Asked anew every frame, so that whatever becomes of the controls, one of the two is there.
+   */
+  function lost(): boolean {
     // Watching needs no pointer lock, but nobody watches unwarned, and on a phone a tap also goes back into fullscreen.
     // A scene leaves the prompt as it finds it.
     const due = catching.active ? prompted : controlled || ((touch !== null || !warned) && watching())
-    const was = prompted
-    prompted = due && !struggling && !input.active && !hud.pause.isOpen
-    if (prompted && !was) promptedAt = now
-    setEnterPrompt(prompted, input.enterPrompt, true, told)
+    return due && !struggling && !input.active && !hud.pause.isOpen
   }
 
   function offerInteract(on: boolean): void {
@@ -541,7 +553,7 @@ export async function startOnline(opts: {
     shows.voice = session.entered && !cutscene && !catching.active && !struggling ? (speaking ? 'speaking' : mic) : null
     touch?.setMic(mic === 'off' ? null : mic === 'live')
     screens.setSpeaking(speakingRows())
-    hud.update(playing, catching.active || struggling)
+    hud.update(playing, catching.active || struggling, session.controlling && !cutscene)
     if (!session.controlling || struggling) return
     const gate = state.phase === PHASE_LOBBY && gateInReach(cam)
     offerInteract(breaker >= 0 || gate)
@@ -592,6 +604,7 @@ export async function startOnline(opts: {
   }
 
   view.start((now) => {
+    inputDebug?.update()
     if (last === null) {
       last = now
       rehearse(now)
@@ -646,7 +659,7 @@ export async function startOnline(opts: {
       changed = true
     }
     const words = cutscene !== null && wordsShown(now - cutscene.since)
-    if (changed || words !== wordsWere || session.controlling !== controlled) refresh(now)
+    if (changed || words !== wordsWere || session.controlling !== controlled || lost() !== prompted) refresh(now)
     wordsWere = words
     if (isFinal(shown)) {
       // Whoever was sent off to another tab comes back by a new page: the server knows them by what this tab remembers.
@@ -704,6 +717,7 @@ export async function startOnline(opts: {
       socket.close()
       sound.dispose()
       input.dispose()
+      inputDebug?.dispose()
       setEnterPrompt(false)
       hud.dispose()
       screens.dispose()

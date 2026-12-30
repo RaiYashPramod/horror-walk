@@ -17,7 +17,7 @@ the game server only passes on the short messages with which two browsers find e
 It starts afresh in each lobby.
 
 Voice is on unless you turn it off in the menu, which is remembered. As you come in the browser asks for the microphone.
-Where it still has to ask, the first click brings up its question and leaves you the pointer; click once more to play.
+Where it still has to ask, the first click brings up its question and leaves you the pointer; click once more to play. It keeps only that one click, answered or not.
 If you refuse, or there is none, you hear the others and the sign at the bottom left says **Mic off**; to be asked again,
 turn **Voice** off and on. **V**, or the microphone button on a phone, mutes you. So does leaving the page for another
 tab. With voice off nobody is connected to you and you hear nobody.

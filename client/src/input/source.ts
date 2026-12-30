@@ -10,6 +10,8 @@ export interface InputSource {
   readonly active: boolean
   /** What to show while not active. */
   readonly enterPrompt: string
+  /** What the player has to know to use these controls while active, if anything. */
+  readonly hint?: string | null
   onActiveChange(cb: (active: boolean) => void): void
   /** The player asks for the pause menu. */
   onPause(cb: () => void): void

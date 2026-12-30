@@ -17,8 +17,8 @@ import { Meter, Speaker } from './speaker'
 /** How often levels are read and walls looked for. */
 const LOOK_MS = 100
 const VOLUME_TAU = 0.03
-/** The second click of a double one is no answer to what the first brought up. */
-const DOUBLE_CLICK_MS = 500
+/** A question that has gone unanswered for this long may never have been seen. */
+const UNANSWERED_MS = 1000
 
 export type MicState = 'off' | 'live' | 'muted'
 
@@ -66,7 +66,10 @@ export class VoiceChat {
   private asking = 0
   /** Since when the browser has been asked and has not answered; null while it owes no answer. */
   private pendingSince: number | null = null
-  private readonly mayPrompt = watchPrompt()
+  private failure: string | null = null
+  /** Whether a click has been kept for the question. Never a second one: the question may never come up. */
+  private keptClick = false
+  private readonly permission = watchPrompt()
   private muted = false
   private mine: { meter: Meter; node: AudioNode; speaking: Speaking } | null = null
 
@@ -104,13 +107,20 @@ export class VoiceChat {
 
   /**
    * Call from a click that would lock the pointer. If the browser is going to put a question about the microphone, this
-   * asks now and returns true: the player needs the pointer to answer. The next click is free again.
+   * asks now and returns true: the player needs the pointer to answer. True at most once.
    */
   askFirst(): boolean {
-    if (this.pendingSince !== null) return performance.now() - this.pendingSince < DOUBLE_CLICK_MS
-    if (this.asked || !this.wanted || this.stopped || this.opts.tone || !this.mayPrompt()) return false
+    if (this.keptClick) return false
+    if (this.pendingSince !== null) return (this.keptClick = performance.now() - this.pendingSince < UNANSWERED_MS)
+    if (this.asked || !this.wanted || this.stopped || this.opts.tone || !this.permission.mayPrompt()) return false
     this.askMic()
-    return true
+    return (this.keptClick = true)
+  }
+
+  /** For `?inputdebug=1`: what the browser says of the microphone, and what has become of asking for it. */
+  get report(): { permission: string; request: string } {
+    const request = this.pendingSince !== null ? 'no answer yet' : this.source ? 'granted' : (this.failure ?? 'not asked')
+    return { permission: this.permission.state, request }
   }
 
   /** Call from the click or tap with which the player comes in. Asks for the microphone unless it has been. */
@@ -121,6 +131,7 @@ export class VoiceChat {
     this.asked = true
     const asking = ++this.asking
     this.pendingSince = performance.now()
+    this.failure = null
     void (this.opts.tone ? openTone(this.me!) : openMic()).then(
       (source) => {
         if (asking !== this.asking) return source.close()
@@ -141,6 +152,7 @@ export class VoiceChat {
         if (asking !== this.asking) return
         this.pendingSince = null
         this.muted = false
+        this.failure = e instanceof Error || e instanceof DOMException ? e.name : String(e)
         setVoiceNote(whyNoMic(e))
       },
     )

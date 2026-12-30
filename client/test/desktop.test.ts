@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { settings } from '../src/game/settings'
-import { DesktopInput } from '../src/input/desktop'
+import { InputDebug } from '../src/input/debug'
+import { DesktopInput, DRAG_HINT } from '../src/input/desktop'
 import { claimModal, releaseModal } from '../src/ui/modal'
 import { BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT, BTN_STRUGGLE } from '../src/sim/types'
+import { FakePointer, type LockMode } from './fakePointer'
 
 let el: HTMLCanvasElement
 let input: DesktopInput
@@ -213,12 +215,204 @@ describe('DesktopInput focus loss', () => {
 
   it('asks for the lock on click, and survives a refusal or no support', async () => {
     setLocked(false)
-    expect(() => el.click()).not.toThrow()
     const request = vi.fn(() => Promise.reject(new Error('refused')))
     el.requestPointerLock = request
     el.click()
     await Promise.resolve()
     expect(request).toHaveBeenCalledOnce()
+    Reflect.deleteProperty(el, 'requestPointerLock')
+    expect(() => el.click()).not.toThrow()
+  })
+})
+
+describe('DesktopInput and a browser that is not generous with the pointer', () => {
+  let pointer: FakePointer
+  const paused = vi.fn()
+  const start = (mode: LockMode) => {
+    input.dispose()
+    lockTo(null)
+    pointer = new FakePointer(el, mode)
+    input = new DesktopInput(el)
+    input.onPause(paused)
+  }
+  /** For promises to come true, and then for so long. */
+  const wait = async (ms = 0) => {
+    for (let i = 0; i < 4; i++) await Promise.resolve()
+    vi.advanceTimersByTime(ms)
+    for (let i = 0; i < 4; i++) await Promise.resolve()
+  }
+  const point = (type: string, clientX: number, clientY: number, button = 0, buttons = type === 'pointerup' ? 0 : button === 2 ? 2 : 1) =>
+    el.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX, clientY, button, buttons, bubbles: true, cancelable: true }))
+  const drag = (dx: number, dy: number, button = 0) => {
+    point('pointerdown', 100, 100, button)
+    point('pointermove', 100 + dx / 2, 100 + dy / 2, button)
+    point('pointermove', 100 + dx, 100 + dy, button)
+    point('pointerup', 100 + dx, 100 + dy, button)
+    if (!button) el.click()
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 10_000 })
+    paused.mockClear()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('looks around by dragging with either button, as far as with the lock, and only then', async () => {
+    start('NotSupportedError')
+    el.click()
+    await wait()
+    expect([input.active, input.hint]).toEqual([true, DRAG_HINT])
+    mouse(500, 0)
+    point('pointermove', 300, 300, 0, 0)
+    expect(input.look.yaw).toBe(0)
+    drag(100, -50)
+    expect([input.look.yaw, input.look.pitch]).toEqual([expect.closeTo(0.22), expect.closeTo(0.11)])
+    drag(100, 0, 2)
+    expect(input.look.yaw).toBeCloseTo(0.44)
+    point('pointermove', 500, 100, 0, 0)
+    expect(input.look.yaw).toBeCloseTo(0.44)
+    // Learnt.
+    drag(100, 0)
+    expect([input.active, input.hint]).toEqual([true, null])
+    const menu = new MouseEvent('contextmenu', { cancelable: true })
+    el.dispatchEvent(menu)
+    expect(menu.defaultPrevented).toBe(true)
+  })
+
+  it('has all keys without the lock, and none in the menu, in a form or in another window', async () => {
+    start('missing')
+    expect(input.active).toBe(false)
+    el.click()
+    expect(input.report).toMatchObject({ active: true, free: true, supported: false, lastError: 'Missing' })
+    const walks = () => {
+      down('KeyW')
+      const { mz } = axes()
+      up('KeyW')
+      return mz > 0
+    }
+    expect(walks()).toBe(true)
+    down('KeyW')
+    down('Escape')
+    expect(paused).toHaveBeenCalledOnce()
+    input.setPaused(true)
+    expect([axes(), walks()]).toEqual([idle, false])
+    input.setPaused(false)
+    input.resume()
+    expect(walks()).toBe(true)
+
+    const heard: boolean[] = []
+    input.onActiveChange((active) => heard.push(active))
+    const form = {}
+    claimModal(form)
+    expect(walks()).toBe(false)
+    releaseModal(form)
+    expect([walks(), heard]).toEqual([true, [false, true]])
+
+    vi.mocked(document.hasFocus).mockReturnValue(false)
+    window.dispatchEvent(new Event('blur'))
+    expect([input.active, input.hint]).toEqual([false, null])
+    window.dispatchEvent(new Event('focus'))
+    expect(input.active).toBe(true)
+    // Sent back, it takes a click.
+    input.standBack()
+    expect(walks()).toBe(false)
+    el.click()
+    expect(walks()).toBe(true)
+  })
+
+  it('waits for a click or a key where it was too soon after Esc, and does not give up on the lock', async () => {
+    start('grants')
+    el.click()
+    await wait(1000)
+    pointer.esc()
+    expect(paused).toHaveBeenCalledOnce()
+    await wait(300)
+    input.resume()
+    await wait(300)
+    expect(input.report).toMatchObject({ active: false, free: false, lastError: 'SecurityError' })
+    down('ShiftLeft')
+    await wait(1000)
+    expect([input.active, pointer.asked]).toEqual([false, 3])
+    down('KeyW')
+    expect(input.report).toMatchObject({ active: true, locked: true, free: false })
+  })
+
+  it('does not take the refusal of a menu closed with Esc for an answer', async () => {
+    start('NotAllowedError')
+    window.addEventListener('keydown', () => input.resume(), { once: true, capture: true })
+    down('Escape')
+    await wait()
+    expect(input.report).toMatchObject({ active: false, free: false })
+    el.click()
+    await wait()
+    expect(input.report).toMatchObject({ active: true, free: true })
+  })
+
+  it('has the lock back if a later click gets it, and stops asking after three refusals', async () => {
+    start('WrongDocumentError')
+    el.click()
+    await wait()
+    expect(input.report.free).toBe(true)
+    // Not a click, but the end of a look around.
+    drag(50, 0)
+    expect(pointer.asked).toBe(1)
+    pointer.be('grants')
+    el.click()
+    expect(input.report).toMatchObject({ active: true, locked: true, free: false })
+
+    start('SecurityError')
+    for (let i = 0; i < 5; i++) {
+      el.click()
+      await wait()
+      expect(input.active).toBe(true)
+    }
+    expect(pointer.asked).toBe(3)
+  })
+
+  it.each<LockMode>(['releases', 'blurs'])('goes on without the lock that is taken away at once, asks for no menu, and tries it once more: %s', async (mode) => {
+    start(mode)
+    for (let i = 0; i < 4; i++) {
+      el.click()
+      await wait(1600)
+      expect(input.report).toMatchObject({ active: true, locked: false, free: true, lastError: 'ReleasedAfter50ms' })
+    }
+    expect([pointer.asked, paused.mock.calls.length]).toEqual([2, 0])
+  })
+
+  it.each<LockMode>(['silent', 'hangs'])('does not wait long for an answer: %s', async (mode) => {
+    start(mode)
+    el.click()
+    await wait(399)
+    expect(input.active).toBe(false)
+    await wait(1)
+    expect(input.report).toMatchObject({ active: true, free: true, lastError: 'NoAnswer' })
+    // But takes one that comes late.
+    pointer.lock(el)
+    expect(input.report).toMatchObject({ active: true, locked: true, free: false })
+  })
+
+  it('says how it all stands, in the corner and once per change in the console', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    start('SecurityError')
+    const debug = new InputDebug(input, () => ({ permission: 'prompt', request: 'no answer yet' }))
+    const text = () => document.getElementById('input-debug')!.textContent
+    expect(text()).toContain('pointer lock supported: yes\nlocked: no')
+    el.click()
+    await wait()
+    debug.update()
+    debug.update()
+    down('KeyW')
+    debug.update()
+    for (const part of ['free pointer: yes', 'last lock error: SecurityError', 'mic permission: prompt', 'mic request: no answer yet', 'focus: yes', 'keys heard: 1', '0.00 s  no lock: SecurityError']) {
+      expect(text()).toContain(part)
+    }
+    expect(info).toHaveBeenCalledTimes(2)
+    expect(info.mock.lastCall![0]).toMatch(/^\[input\] /)
+    debug.dispose()
+    expect(document.getElementById('input-debug')).toBeNull()
   })
 })
 
