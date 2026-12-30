@@ -16,7 +16,7 @@ export class FakeParam {
 
 const PARAMS = [
   'gain', 'frequency', 'Q', 'positionX', 'positionY', 'positionZ', 'forwardX', 'forwardZ',
-  'threshold', 'knee', 'ratio', 'attack', 'release',
+  'threshold', 'knee', 'ratio', 'attack', 'release', 'pan',
 ]
 
 export class FakeNode {
@@ -30,6 +30,14 @@ export class FakeNode {
     return to
   }
   start() {}
+  disconnect() {
+    this.outputs = []
+  }
+  /** What an analyser says of the sound that passes it. */
+  loudness = 0
+  getFloatTimeDomainData(wave: Float32Array) {
+    wave.fill(this.loudness)
+  }
 }
 
 export class FakeContext {
@@ -55,6 +63,9 @@ export class FakeContext {
   createWaveShaper = this.make('shaper')
   createConvolver = this.make('convolver')
   createDynamicsCompressor = this.make('compressor')
+  createAnalyser = this.make('analyser')
+  createStereoPanner = this.make('stereo')
+  createMediaStreamSource = this.make('stream')
   createBuffer = (channels: number, length: number, rate: number) => {
     const data = Array.from({ length: channels }, () => new Float32Array(length))
     return { duration: length / rate, getChannelData: (i: number) => data[i]! }

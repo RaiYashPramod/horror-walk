@@ -7,6 +7,8 @@ export type ClientMsg =
   | { t: 'input'; inp: Input }
   | { t: 'ping'; nonce: number; clientMs: number }
   | { t: 'start' }
+  /** 1 to `MAX_SIGNAL` bytes for player `to`. */
+  | { t: 'signal'; to: number; data: Uint8Array }
 
 export interface PlayerSnap { id: number; flags: number; floor: number; x: number; z: number; yaw: number; pitch: number }
 export interface EntitySnap { state: number; floor: number; x: number; z: number; yaw: number; feeding: boolean }
@@ -50,6 +52,7 @@ export type ServerMsg =
   | { t: 'results'; rows: ResultRow[]; teamScore: number }
   | { t: 'reject'; reason: number }
   | { t: 'mapData'; data: MapDataPart }
+  | { t: 'signal'; from: number; data: Uint8Array }
 
 /** As many as the server lets in; ids are below it. */
 export const MAX_PLAYERS = 4
@@ -69,6 +72,8 @@ export const HOLD_TICKS = 60
 export const UNITS_PER_M = 400
 
 export const PROTOCOL_VERSION = 2
+/** The longest payload of a Signal. */
+export const MAX_SIGNAL = 16384
 const NAME_MAX = 16
 const PITCH_MAX = 16384
 const SNAPSHOT_HEADER = 19
@@ -98,7 +103,7 @@ let outView: DataView
 export function encodeClient(m: ClientMsg, out?: Uint8Array): Uint8Array {
   // encodeInto stops before a character that does not fit, so long names cut cleanly.
   const nameLen = m.t === 'hello' ? encoder.encodeInto(m.name, nameScratch).written : 0
-  const size = m.t === 'hello' ? 19 + nameLen : m.t === 'input' ? 16 : m.t === 'ping' ? 9 : 1
+  const size = m.t === 'hello' ? 19 + nameLen : m.t === 'input' ? 16 : m.t === 'ping' ? 9 : m.t === 'signal' ? 2 + m.data.length : 1
   const buf = out ?? new Uint8Array(size)
   if (buf !== outBuf) {
     outBuf = buf
@@ -133,6 +138,11 @@ export function encodeClient(m: ClientMsg, out?: Uint8Array): Uint8Array {
       break
     case 'start':
       v.setUint8(0, 0x04)
+      break
+    case 'signal':
+      v.setUint8(0, 0x05)
+      v.setUint8(1, m.to)
+      buf.set(m.data, 2)
       break
   }
   return buf.length === size ? buf : buf.subarray(0, size)
@@ -224,6 +234,9 @@ export function decodeServer(bytes: Uint8Array): ServerMsg | null {
 
     case 0x89:
       return len < 3 ? null : { t: 'mapData', data: decodeMapPart(v, bytes) }
+
+    case 0x8a:
+      return len < 3 ? null : { t: 'signal', from: u8(1), data: bytes.slice(2) }
 
     default:
       return null

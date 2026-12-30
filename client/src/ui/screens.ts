@@ -34,6 +34,7 @@ const CSS = `
 @media (max-height: 420px) { .screen .low { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); } }
 .screen .names { position: absolute; text-align: left; font-size: 13px; opacity: 0.65;
   top: calc(16px + env(safe-area-inset-top, 0px)); left: calc(20px + env(safe-area-inset-left, 0px)); }
+.screen .names .speaking::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 8px; border-radius: 50%; background: currentColor; vertical-align: middle; }
 .screen ul { margin: 0; padding: 0; list-style: none; }
 .screen button { font: inherit; letter-spacing: inherit; color: inherit; background: transparent; cursor: pointer; pointer-events: auto;
   border: 1px solid rgba(201,214,212,0.35); border-radius: 4px; padding: 8px 14px; }
@@ -126,6 +127,7 @@ export class Screens {
   private dismiss: (() => void) | null = null
   private shown = ''
   private opacity = 0
+  private speaking = 0
 
   constructor() {
     this.root.id = 'screens'
@@ -148,6 +150,14 @@ export class Screens {
     this.current.append(...render(s, () => this.onRename()))
     if (s.kind === 'rejected' && s.action) this.listen(this.current, s.over)
     this.root.append(this.current)
+    this.markSpeaking()
+  }
+
+  /** Bit i: the i-th of the names in the lobby is speaking. */
+  setSpeaking(speaking: number): void {
+    if (speaking === this.speaking) return
+    this.speaking = speaking
+    this.markSpeaking()
   }
 
   /** Covers the picture, but not the words: 0 clear .. 1 black. */
@@ -172,7 +182,7 @@ export class Screens {
     input.value = suggestion
     form.append(input, el('button', button))
     if (note) form.append(el('p', note))
-    else form.append(...contentWarning())
+    else form.append(...contentWarning(true))
     claimModal(this)
     this.root.append(form)
     input.focus()
@@ -201,6 +211,10 @@ export class Screens {
     this.asking?.abort()
     releaseModal(this)
     this.root.remove()
+  }
+
+  private markSpeaking(): void {
+    this.current?.querySelectorAll('.names li').forEach((li, i) => li.classList.toggle('speaking', (this.speaking & (1 << i)) !== 0))
   }
 
   private listen(panel: HTMLElement, buttonOnly = false): void {

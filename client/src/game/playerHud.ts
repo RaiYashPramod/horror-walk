@@ -34,7 +34,7 @@ export class PlayerHud {
     input.setMapShown(false)
     this.view = {
       now: 0, timeLeftS: null, stamina: null, winded: false, sprinting: false, hold: null, needed: 0, thrown: 0, exitOpen: false,
-      mates: [], breakers: [],
+      mates: [], breakers: [], voice: null,
       map: NOWHERE, explored: new Explored(NOWHERE), me: { pos: { x: 0, z: 0 }, yaw: 0 }, exitSeen: false, doors: { gate: false, exit: false },
     }
     input.onPause(() => this.pause.open())
@@ -70,18 +70,19 @@ export class PlayerHud {
     this.lookedAt = -Infinity
   }
 
-  /** Takes the others from a snapshot; whoever only watches is none of them. */
-  setMates(players: readonly PlayerSnap[], me: number | null): void {
+  /** Takes the others from a snapshot; whoever only watches is none of them. Bit i of `speaking`: player i is heard to speak. */
+  setMates(players: readonly PlayerSnap[], me: number | null, speaking = 0): void {
     const { mates } = this.view
     let n = 0
     for (let i = 0; i < players.length; i++) {
       const p = players[i]!
       const state: MateState | null = p.flags & PF_ALIVE ? 'alive' : p.flags & PF_ESCAPED ? 'escaped' : p.flags & PF_CAUGHT ? 'out' : null
       if (p.id === me || !state) continue
-      const mate = (this.mates[n] ??= { pos: { x: 0, z: 0 }, state })
+      const mate = (this.mates[n] ??= { pos: { x: 0, z: 0 }, state, speaking: false })
       mate.pos.x = p.x
       mate.pos.z = p.z
       mate.state = state
+      mate.speaking = (speaking & (1 << p.id)) !== 0
       mates[n++] = mate
     }
     if (mates.length > n) mates.length = n
@@ -100,7 +101,7 @@ export class PlayerHud {
     const { view } = this
     this.pause.close()
     this.hud.setHint(false)
-    view.timeLeftS = view.stamina = view.hold = null
+    view.timeLeftS = view.stamina = view.hold = view.voice = null
     view.mates.length = 0
     this.update(false)
   }

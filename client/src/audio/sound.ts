@@ -21,6 +21,8 @@ function makeContext(): AudioContext | null {
 }
 
 export class Sound {
+  /** The sound has begun, on a click or a tap; `voices` is where the players' go. */
+  onStart: (ctx: AudioContext, voices: AudioNode) => void = () => {}
   private engine: AudioEngine | null = null
   private ctx: AudioContext | null = null
   private failed = false
@@ -97,6 +99,7 @@ export class Sound {
       this.closeMeters = exposeMeters(this.ctx!, this.engine)
     }
     this.wake()
+    this.onStart(this.ctx!, this.engine.voices)
   }
 
   private wake(): void {

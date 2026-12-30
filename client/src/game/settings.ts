@@ -17,7 +17,10 @@ interface Values {
   tier: Quality
   /** A softer catch scene and no blood on the screen. */
   reduceIntensity: boolean
+  /** Voice, both ways. */
   mic: boolean
+  /** 0..1, of the other players. */
+  voiceVolume: number
 }
 
 const within = (lo: number, hi: number) => (v: unknown) =>
@@ -31,6 +34,7 @@ const CHECKS: { [K in keyof Values]: (v: unknown) => Values[K] | undefined } = {
   tier: (v) => QUALITIES.find((q) => q === v),
   reduceIntensity: flag,
   mic: flag,
+  voiceVolume: within(0, 1),
 }
 
 export class Settings implements Values {
@@ -40,7 +44,7 @@ export class Settings implements Values {
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly store: () => Storage, reducedMotion: boolean) {
-    this.defaults = { volume: 0.8, sensitivity: 1, tier: 'auto', reduceIntensity: reducedMotion, mic: false }
+    this.defaults = { volume: 0.8, sensitivity: 1, tier: 'auto', reduceIntensity: reducedMotion, mic: true, voiceVolume: 1 }
     const kept = this.read()
     for (const key of Object.keys(CHECKS) as (keyof Values)[]) this.choose(key, kept[key])
   }
@@ -55,6 +59,8 @@ export class Settings implements Values {
   set reduceIntensity(v) { this.set('reduceIntensity', v) }
   get mic() { return this.get('mic') }
   set mic(v) { this.set('mic', v) }
+  get voiceVolume() { return this.get('voiceVolume') }
+  set voiceVolume(v) { this.set('voiceVolume', v) }
 
   /** Returns what ends it. */
   onChange(cb: () => void): () => void {

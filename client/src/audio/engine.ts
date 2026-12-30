@@ -79,6 +79,8 @@ export class AudioEngine {
   readonly buses: Record<Bus, GainNode>
   /** The last node before the speakers. */
   readonly output: AudioNode
+  /** For the players' voices: past the compressor and the hush of a catch, but as loud as the player wants the game. */
+  readonly voices: AudioNode
   /** How many of each recipe have been started, for tests and `?audiodebug=1`. */
   readonly played = new Map<S.Recipe, number>()
 
@@ -143,6 +145,7 @@ export class AudioEngine {
     squeeze.release.value = 0.18
     squeeze.connect(master).connect(limit).connect(ctx.destination)
     this.output = limit
+    this.voices = master
 
     const world = ctx.createGain()
     this.world = new Glide(world.gain, 1)

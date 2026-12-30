@@ -22,7 +22,7 @@ const IDLE_MS = 2000
 const IDLE_OPACITY = '0.7'
 
 /** `enter` is the tap that starts the game. */
-type Role = 'stick' | 'look' | 'crouch' | 'interact' | 'flash' | 'pause' | 'map' | 'enter'
+type Role = 'stick' | 'look' | 'crouch' | 'interact' | 'flash' | 'mic' | 'pause' | 'map' | 'enter'
 
 /** A finger keeps the role of where it landed until it lifts. */
 interface Pointer {
@@ -51,6 +51,8 @@ export class TouchInput implements InputSource {
   private readonly listeners: ((active: boolean) => void)[] = []
   private readonly pauseListeners: (() => void)[] = []
   private readonly mapListeners: ((large: boolean) => void)[] = []
+  /** The player mutes the microphone, or no longer. */
+  onMic: () => void = () => {}
   private readonly pointers = new Map<number, Pointer>()
   readonly look = new Look()
   private readonly interact = new Press()
@@ -91,7 +93,7 @@ export class TouchInput implements InputSource {
       )
     }
     // A finger is dealt with above; this is for a keyboard or a screen reader, which click without one.
-    for (const [el, act] of [[this.ui.pause, () => this.pause()], [this.ui.map, () => this.setMap(!this.mapLarge)]] as const) {
+    for (const [el, act] of [[this.ui.pause, () => this.pause()], [this.ui.map, () => this.setMap(!this.mapLarge)], [this.ui.mic, () => this.onMic()]] as const) {
       el.addEventListener('click', (e) => {
         if (e.detail === 0 && !this.paused) act()
       }, { signal })
@@ -177,18 +179,26 @@ export class TouchInput implements InputSource {
     for (const [id, p] of this.pointers) if (p.role === 'interact') this.release(id)
   }
 
-  /** Off while there is nothing to control, but for the pause button. The screen still takes touches. */
+  /** Null while there is no microphone; else whether it is live. */
+  setMic(live: boolean | null): void {
+    const { mic } = this.ui
+    mic.style.display = live === null ? 'none' : 'flex'
+    this.setToggle(mic, live === true)
+    mic.setAttribute('aria-pressed', String(live === true))
+  }
+
+  /** Off while there is nothing to control, but for the pause button and the microphone's. The screen still takes touches. */
   setControlsVisible(visible: boolean): void {
     if (!visible) this.setMap(false)
     this.ui.controls.style.visibility = visible ? 'visible' : 'hidden'
   }
 
-  /** While a scene has the whole screen not even the pause button is there. */
+  /** While a scene has the whole screen not even those two are there. */
   setStaged(staged: boolean): void {
     this.ui.controls.classList.toggle('staged', staged)
     if (!staged) return
     // A finger that was on it already must not open the menu by lifting.
-    for (const [id, p] of this.pointers) if (p.role === 'pause') this.release(id)
+    for (const [id, p] of this.pointers) if (p.role === 'pause' || p.role === 'mic') this.release(id)
   }
 
   dispose(): void {
@@ -254,6 +264,7 @@ export class TouchInput implements InputSource {
     if (!p.strayed && p.role === 'flash') this.setToggle(this.ui.flash, (this.flashlight = !this.flashlight))
     this.release(e.pointerId)
     if (!p.strayed && p.role === 'pause') this.pause()
+    if (!p.strayed && p.role === 'mic') this.onMic()
     if (!p.strayed && (p.role === 'map' || (this.mapLarge && this.tappedMap(p, e.timeStamp)))) this.setMap(!this.mapLarge)
     // On touch, browsers grant fullscreen on the finger lifting, not landing.
     if (p.role === 'enter') this.enter()

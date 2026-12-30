@@ -602,3 +602,36 @@ describe('TouchInput menu and map', () => {
     expect(twice).toBeCloseTo(2 * once)
   })
 })
+
+describe('the microphone button', () => {
+  it('is there only while there is a microphone, and says whether it is live', () => {
+    expect(button('mic').style.display).toBe('none')
+    input.setMic(true)
+    expect([button('mic').style.display, button('mic').classList.contains('on'), button('mic').getAttribute('aria-pressed')]).toEqual(['flex', true, 'true'])
+    input.setMic(false)
+    expect([button('mic').style.display, button('mic').classList.contains('on')]).toEqual(['flex', false])
+    input.setMic(null)
+    expect(button('mic').style.display).toBe('none')
+  })
+
+  it('mutes on a tap, and neither turns the view nor walks', () => {
+    input.setMic(true)
+    input.onMic = vi.fn()
+    const before = look()
+    tap('mic')
+    expect(input.onMic).toHaveBeenCalledOnce()
+    expect([look(), axes()]).toEqual([before, idle])
+  })
+
+  it('is left alone by a finger that strays, and by one that was on it when a scene began', () => {
+    input.setMic(true)
+    input.onMic = vi.fn()
+    down(9, 700, 350, button('mic'))
+    move(9, 760, 350)
+    up(9, 760, 350, button('mic'))
+    down(9, 700, 350, button('mic'))
+    input.setStaged(true)
+    up(9, 700, 350, button('mic'))
+    expect(input.onMic).not.toHaveBeenCalled()
+  })
+})

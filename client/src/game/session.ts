@@ -35,6 +35,8 @@ export class Session {
   predictor: Predictor | null = null
   /** Called after any message but a snapshot or pong, after a snapshot that changes phase or outcome, and on status. */
   onChange: () => void = () => {}
+  /** Whoever comes, whoever goes, and what they say about voice: a Welcome, a Roster or a Signal. */
+  onPeers: (m: ServerMsg) => void = () => {}
   /** Each input as it is applied. */
   onInput: (inp: Input) => void = () => {}
   /** The predicted player, as of the last step or reset. */
@@ -170,8 +172,12 @@ export class Session {
       case 'mapData':
         this.receiveMap(m)
         return
+      case 'signal':
+        this.onPeers(m)
+        return
     }
     this.state.apply(m)
+    if (m.t === 'welcome' || m.t === 'roster') this.onPeers(m)
     this.onChange()
   }
 

@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Settings } from '../src/game/settings'
 
 const make = (reduced = false) => new Settings(() => localStorage, reduced)
-const DEFAULTS = { volume: 0.8, sensitivity: 1, tier: 'auto', reduceIntensity: false, mic: false }
-const all = ({ volume, sensitivity, tier, reduceIntensity, mic }: Settings) => ({ volume, sensitivity, tier, reduceIntensity, mic })
+const DEFAULTS = { volume: 0.8, sensitivity: 1, tier: 'auto', reduceIntensity: false, mic: true, voiceVolume: 1 }
+const all = ({ volume, sensitivity, tier, reduceIntensity, mic, voiceVolume }: Settings) => ({ volume, sensitivity, tier, reduceIntensity, mic, voiceVolume })
 
 describe('Settings', () => {
   beforeEach(() => localStorage.clear())
@@ -15,7 +15,7 @@ describe('Settings', () => {
   })
 
   it('keeps what was chosen, under one key', () => {
-    const chosen = { volume: 0.25, sensitivity: 2, tier: 'low', reduceIntensity: true, mic: true } as const
+    const chosen = { volume: 0.25, sensitivity: 2, tier: 'low', reduceIntensity: true, mic: false, voiceVolume: 0.5 } as const
     Object.assign(make(), chosen)
     expect(all(make())).toEqual(chosen)
     expect(localStorage.length).toBe(1)
@@ -37,7 +37,7 @@ describe('Settings', () => {
     expect(s.volume).toBe(1)
   })
 
-  it.each(['{', 'null', '[]', '7', '{"volume":"loud","sensitivity":null,"tier":"ultra","reduceIntensity":1,"mic":"x"}'])(
+  it.each(['{', 'null', '[]', '7', '{"volume":"loud","sensitivity":null,"tier":"ultra","reduceIntensity":1,"mic":"x","voiceVolume":[]}'])(
     'survives stored %s', (junk) => {
       make().volume = 0.5
       localStorage.setItem(localStorage.key(0)!, junk)

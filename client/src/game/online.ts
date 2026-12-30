@@ -25,6 +25,8 @@ import { PlayerHud } from './playerHud'
 import { defaultName, forgetName, rememberedName, rememberName, serverUrl, sessionToken } from './identity'
 import { cleanName } from './names'
 import { easeEye, yawToward } from './offline'
+import { iceUrl } from '../voice/ice'
+import { VoiceChat, type VoiceView } from '../voice/voiceChat'
 import { Session } from './session'
 import { canTurn, exitView, keepSpectateTarget, lobbyCentre, orbit, pickSpectateTarget } from './spectator'
 import { dread, PHASE_COUNTDOWN, PHASE_LOBBY, PHASE_ROUND } from './state'
@@ -51,14 +53,19 @@ export async function startOnline(opts: {
   const { canvas, reload = () => location.reload() } = opts
   const screens = new Screens()
   screens.setBlack(1)
+  const voice = new VoiceChat({ iceUrl: iceUrl(serverUrl(location)), tone: new URLSearchParams(location.search).get('voice') === 'tone' })
   // The renderer starts behind the question.
   const loading = createRenderer(canvas)
+  // Without a picture there is no game to talk in.
+  loading.catch(() => voice.dispose())
   let name = rememberedName() ?? ''
   if (!name) {
     // If the renderer fails now, that has to wait for the answer; the error is still thrown below.
     loading.catch(() => {})
     const suggestion = defaultName()
     rememberName((name = cleanName((await screens.askName(suggestion)).typed, suggestion)))
+    // Still part of the click on Join.
+    voice.askMic()
   }
   screens.show({ kind: 'connecting' })
   const view = await loading
@@ -95,6 +102,10 @@ export async function startOnline(opts: {
     return was
   })
   const { state } = session
+  session.onPeers = voice.receive
+  voice.send = (to, data) => socket.send({ t: 'signal', to, data })
+  sound.onStart = (ctx, out) => voice.start(ctx, out)
+  if (touch) touch.onMic = () => voice.toggleMute()
   hud.view.doors = state.doors
   /** Whether nobody could stand at a place in the scene, which is simulation space with z turned about. */
   const blocked = (at: Vec2) => state.map?.circleBlocked({ x: at.x, z: -at.z }, RADIUS, state.doors) ?? true
@@ -263,7 +274,8 @@ export async function startOnline(opts: {
 
   /** Leaves the server and the player's hands alone, whatever has become of the picture. */
   function letGo(): void {
-    // First of all, or a player nobody plays would hold up the round.
+    voice.stop()
+    // Before the rest, or a player nobody plays would hold up the round.
     socket.close()
     catching.end()
     sound.stop()
@@ -335,7 +347,7 @@ export async function startOnline(opts: {
     const was = prompted
     prompted = due && !input.active && !hud.pause.isOpen
     if (prompted && !was) promptedAt = now
-    setEnterPrompt(prompted, input.enterPrompt)
+    setEnterPrompt(prompted, input.enterPrompt, true)
   }
 
   function offerInteract(on: boolean): void {
@@ -417,12 +429,24 @@ export async function startOnline(opts: {
     shows.needed = state.needed
     const breaker = playing ? state.breakerInReach(cam) : -1
     hud.setHold(breaker, state.hold, state.lastThrown?.breaker)
-    hud.setMates(inRound ? players : NOBODY, state.me)
+    hud.setMates(inRound ? players : NOBODY, state.me, voice.speaking)
+    const { mic } = voice
+    const speaking = mic === 'live' && state.me !== null && (voice.speaking & (1 << state.me)) !== 0
+    shows.voice = session.entered && !cutscene && !catching.active ? (speaking ? 'speaking' : mic) : null
+    touch?.setMic(mic === 'off' ? null : mic === 'live')
+    screens.setSpeaking(speakingRows())
     hud.update(playing, catching.active)
     if (!session.controlling) return
     const gate = state.phase === PHASE_LOBBY && gateInReach(cam)
     offerInteract(breaker >= 0 || gate)
     if (!touch) hud.hud.setHint(input.active && gate)
+  }
+
+  /** `voice.speaking` by the rows of the roster instead of by id. */
+  function speakingRows(): number {
+    let [rows, i] = [0, 0]
+    for (const id of state.roster.keys()) rows |= ((voice.speaking >> id) & 1) << i++
+    return rows
   }
 
   /** The doors, the breakers and the rooms that these light, all as the server last told. */
@@ -444,6 +468,12 @@ export async function startOnline(opts: {
     view.lights.update(now, cam, null, 0)
     view.lights.aimFlashlight(view.camera, true, 0)
     view.fog.update(now, cam)
+  }
+
+  /** For voice, reused from frame to frame. The ear is where the camera is: in a spectator's case, somebody else's. */
+  const earshot: VoiceView = {
+    now: 0, ear: cam, yaw: 0, phase: PHASE_LOBBY, flags: null, players: NOBODY,
+    clear: (from, to) => state.map?.lineClear(from, to, state.doors) ?? true,
   }
 
   view.start((now) => {
@@ -534,6 +564,12 @@ export async function startOnline(opts: {
     heard.setOthers(players, state.phase, state.me, dt)
     heard.setEntity(entity, cam, dt)
     sound.frame(dt, cam, cam.yaw, heard.setPlace(lightStage))
+    earshot.now = now
+    earshot.yaw = cam.yaw
+    earshot.phase = state.phase
+    earshot.flags = session.entered ? (state.self()?.flags ?? null) : null
+    earshot.players = players
+    voice.frame(earshot)
     updateHud(now, players)
   }, letGo)
 
@@ -542,6 +578,7 @@ export async function startOnline(opts: {
       catching.dispose()
       world.dispose()
       abort.abort()
+      voice.dispose()
       socket.close()
       sound.dispose()
       input.dispose()

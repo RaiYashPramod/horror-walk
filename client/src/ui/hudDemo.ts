@@ -81,18 +81,18 @@ interface State {
 
 const three = () => [mate(0, 1, 'alive'), mate(1, 3, 'alive'), mate(0, 3, 'alive')]
 const STATES: Record<string, () => State> = {
-  1: () => ({ from: 1, view: { timeLeftS: 462, stamina: 1, breakers: breakers(0), mates: three() }, begins: true }),
+  1: () => ({ from: 1, view: { timeLeftS: 462, stamina: 1, breakers: breakers(0), mates: three().map((m, i) => ({ ...m, speaking: i === 0 })) }, begins: true }),
   2: () => ({
     from: 5, view: { timeLeftS: 341, sprinting: true, breakers: breakers(1), mates: [mate(0, 3, 'alive'), mate(1, 3, 'out'), mate(4, 4, 'escaped')] },
     move: (v, t) => (v.stamina = Math.max(0.8 - t / 12, 0.3)),
   }),
-  3: () => ({ from: 9, view: { timeLeftS: 47, stamina: 0.18, breakers: breakers(2), mates: [mate(3, 3, 'alive'), mate(1, 3, 'out')] } }),
-  4: () => ({ from: 9, view: { timeLeftS: 188, stamina: 0.06, winded: true, breakers: breakers(1), mates: [mate(3, 3, 'alive')] } }),
+  3: () => ({ from: 9, view: { voice: 'muted', timeLeftS: 47, stamina: 0.18, breakers: breakers(2), mates: [mate(3, 3, 'alive'), mate(1, 3, 'out')] } }),
+  4: () => ({ from: 9, view: { voice: 'off', timeLeftS: 188, stamina: 0.06, winded: true, breakers: breakers(1), mates: [mate(3, 3, 'alive')] } }),
   5: () => ({
     from: 2, view: { timeLeftS: 402, stamina: 1, breakers: breakers(0), mates: three() },
     move: (v, t) => (v.hold = Math.min(((t + 1.2) % 2.6) / 2, 59 / 60)),
   }),
-  6: () => ({ from: 14, view: { timeLeftS: 131, stamina: 0.7, breakers: breakers(3), mates: [mate(4, 1, 'alive'), mate(4, 4, 'escaped')] }, exitOpen: true }),
+  6: () => ({ from: 14, view: { voice: 'speaking', timeLeftS: 131, stamina: 0.7, breakers: breakers(3), mates: [mate(4, 1, 'alive'), mate(4, 4, 'escaped')] }, exitOpen: true }),
   7: () => ({ from: 4, view: { timeLeftS: 377, stamina: 0.9, needed: 2, breakers: breakers(1) } }),
   8: () => ({ from: 13, view: { timeLeftS: 240, stamina: 1, breakers: breakers(2), mates: [mate(3, 3, 'alive'), mate(1, 3, 'out')] }, open: 'map' }),
   9: () => ({ from: 9, view: { timeLeftS: 275, stamina: 1, breakers: breakers(1), mates: three() }, open: 'pause' }),
@@ -135,7 +135,8 @@ export function startHudDemo(app: HTMLElement, createInput: (canvas: HTMLElement
     closeForm()
     state = STATES[key]!()
     hud.newMaze(MAZE)
-    Object.assign(view, { needed: 3, hold: null, winded: false, sprinting: false, mates: [] }, state.view)
+    Object.assign(view, { needed: 3, hold: null, winded: false, sprinting: false, mates: [], voice: 'live' }, state.view)
+    if (input instanceof TouchInput) input.setMic(view.voice === 'off' ? null : view.voice !== 'muted')
     for (let blocks = 0; blocks < state.from; blocks += 0.25) {
       walk(blocks, view.me)
       view.explored.see(view.me.pos, view.doors)

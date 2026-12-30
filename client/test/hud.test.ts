@@ -227,3 +227,23 @@ it('uses red for the body and the last minute only', () => {
     .filter((m) => m[0].includes(BLOOD)).map((m) => m[1]!.trim())
   expect(red).toEqual(['#hud-time.last', '#hud-stamina.low #hud-fill, #hud-stamina.winded #hud-fill', '#hud-stamina.winded #hud-track', '#hud-stamina.winded svg'])
 })
+
+describe('voice', () => {
+  it('shows how the microphone is, in a word unless it is on', () => {
+    expect(hidden('hud-voice')).toBe(true)
+    const looks = (['off', 'muted', 'live', 'speaking'] as const).map((voice) => {
+      show({ voice })
+      return [hidden('hud-voice'), get('hud-voice').className, get('hud-voice').textContent]
+    })
+    expect(looks).toEqual([[false, 'off', 'Mic off'], [false, 'muted', 'Muted'], [false, 'live', ''], [false, 'live speaking', '']])
+    show({ voice: null })
+    expect(hidden('hud-voice')).toBe(true)
+  })
+
+  it('marks whoever speaks', () => {
+    show({ mates: [{ state: 'alive', speaking: true }, { state: 'out' }] })
+    expect([...get('hud-strip').children].map((c) => c.className)).toEqual(['alive speaking', 'out'])
+    show({ mates: [{ state: 'alive' }, { state: 'out', speaking: true }] })
+    expect([...get('hud-strip').children].map((c) => c.className)).toEqual(['alive', 'out speaking'])
+  })
+})

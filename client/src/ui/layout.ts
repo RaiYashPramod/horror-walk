@@ -26,13 +26,14 @@ const CLOSE = { size: 44, gap: 8 } as const
 
 /**
  * The pause sheet where there is no room for the tall one, in pixels from top to bottom: header, Resume, the settings and
- * Leave game. Of the settings, `rows` are always in view whole. The last one, for a microphone that there is not yet, is
- * only where the screen is at least `fits` high; else it begins below the fade, for whoever scrolls.
+ * Leave game. Of the settings, `rows` are always in view whole. The last ones, for voice, are only where
+ * the screen is at least `SHEET_FITS` high; else they begin below the fade, for whoever scrolls.
  */
 export const SHEET = {
   edge: 10, header: 32, button: 36, top: 8, gap: 4, fade: 16,
   rows: { calm: 40, slider: 36, quality: 81 },
-  last: 40,
+  /** The switch, a gap and a slider. */
+  last: 80,
 } as const
 const { edge, header, button, top, gap, fade, rows, last } = SHEET
 /** What the rows that are always in view take, and what is around the settings. */
@@ -59,6 +60,9 @@ export function boxes(screenH: number) {
     flash: { x: 'right', y: 'bottom', dx: 20, dy: 20, w: THUMB, h: THUMB },
     crouch: { x: 'right', y: 'bottom', dx: 92, dy: 20, w: THUMB, h: THUMB },
     interact: { x: 'right', y: 'bottom', dx: 20, dy: 92, w: THUMB, h: THUMB },
+    mic: { x: 'right', y: 'bottom', dx: 92, dy: 92, w: THUMB, h: THUMB },
+    /** How the microphone is: a sign, and a word if it is not on. */
+    voice: { x: 'left', y: 'bottom', dx: EDGE, dy: 15, w: 84, h: 20 },
   } satisfies Record<string, Box>
 }
 

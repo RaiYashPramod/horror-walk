@@ -421,3 +421,15 @@ describe('what is staged of a session', () => {
     expect(screen()).toBe('roundOver')
   })
 })
+
+it('tells voice who is there and what they say, and nothing else', () => {
+  const heard: string[] = []
+  session.onPeers = (m) => heard.push(m.t)
+  session.onChange = vi.fn()
+  welcome()
+  link.onMessage({ t: 'roster', players: [{ id: 0, name: 'ana' }] })
+  vi.mocked(session.onChange).mockClear()
+  link.onMessage({ t: 'signal', from: 1, data: Uint8Array.of(1) })
+  snap(2, 5, 5)
+  expect(heard).toEqual(['welcome', 'roster', 'signal'])
+})

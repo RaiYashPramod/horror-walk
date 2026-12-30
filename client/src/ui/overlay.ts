@@ -42,6 +42,8 @@ const ENTER_CSS = `
 /* In the lower third, out of the way of a tap to enter. */
 #enter-warning { position: absolute; top: 70%; width: 310px; font-size: 14px; line-height: 20px; letter-spacing: 0; }
 #enter-warning p { margin: 0 0 4px; text-align: center; }
+/* One line more than there is room for below 70 % of a low screen. */
+@media (max-height: 400px) { #enter-warning { top: calc(100% - 112px - env(safe-area-inset-bottom, 0px)); } }
 #enter-warning .switch-row { pointer-events: auto; }
 #enter-warning :focus-visible { outline: 2px solid ${INK}; outline-offset: 2px; }
 /* There the warning has its place, so what else is to be said moves above the middle until the player is in. */
@@ -51,8 +53,8 @@ const ENTER_CSS = `
 ${SWITCH_CSS}`
 
 /** The "Click to enter" veil; further lines of `text` are smaller. Clicks and taps
- * pass through it to whatever handles them, but for those on the switch. */
-export function setEnterPrompt(visible: boolean, text = 'Click to enter'): void {
+ * pass through it to whatever handles them, but for those on the switch. `voice`: say that the microphone will be used. */
+export function setEnterPrompt(visible: boolean, text = 'Click to enter', voice = false): void {
   const old = document.getElementById('enter-prompt')
   if (visible && old?.dataset.text === text) return
   old?.remove()
@@ -73,7 +75,7 @@ export function setEnterPrompt(visible: boolean, text = 'Click to enter'): void 
   warning.id = 'enter-warning'
   const style = document.createElement('style')
   style.textContent = ENTER_CSS
-  warning.append(style, ...contentWarning())
+  warning.append(style, ...contentWarning(voice))
   prompt.append(warning)
   document.body.append(prompt)
 }
@@ -136,6 +138,7 @@ const GLYPHS = {
   pause: svg('<path d="M9 6v12M15 6v12"/>'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   flash: svg('<path d="M8 3h8v4l-2 3v11h-4V10L8 7zM8 7h8M12 13v2"/>'),
+  mic: svg('<path d="M12 3a3 3 0 013 3v5a3 3 0 01-6 0V6a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v4"/><path class="slash" d="M5 4l14 16"/>'),
 }
 
 // Thin cold-white outlines and nothing filled, so that the controls do not ruin night vision.
@@ -152,6 +155,8 @@ const TOUCH_CSS = `
   border: 1px solid currentColor; border-radius: 50%; }
 #touch-controls button { padding: 0; background: none; color: inherit; font: inherit; }
 #touch-controls [data-role="pause"] { visibility: visible; color: ${fade(INK, 0.7)}; }
+#touch-controls [data-role="mic"] { visibility: visible; }
+#touch-controls [data-role="mic"].on .slash { display: none; }
 #touch-controls [data-role="map"]:not(.on) { border-color: transparent; }
 #touch-controls [data-role="map"].on { color: ${fade(INK, 0.7)}; ${mapCloseCss} }
 #touch-controls [data-role="map"]:not(.on) svg { visibility: hidden; }
@@ -163,6 +168,7 @@ const TOUCH_CSS = `
 ${rule('[data-role="flash"]', 'flash')}
 ${rule('[data-role="crouch"]', 'crouch')}
 ${rule('[data-role="interact"]', 'interact')}
+${rule('[data-role="mic"]', 'mic')}
 ${rule('[data-role="pause"]', 'pause')}
 ${rule('[data-role="map"]', 'map')}
 `
@@ -177,6 +183,8 @@ export interface TouchLayer {
   crouch: HTMLElement
   interact: HTMLElement
   flash: HTMLElement
+  /** Only there while there is a microphone to mute. */
+  mic: HTMLElement
   pause: HTMLElement
   /** Lies over the mini-map, which itself takes no touches. While the map is large it is a cross beside that instead. */
   map: HTMLElement
@@ -191,11 +199,14 @@ export function createTouchLayer(): TouchLayer {
     `<div data-role="crouch" aria-label="Crouch">${GLYPHS.crouch}</div>` +
     `<div data-role="interact" aria-label="Interact">${GLYPHS.interact}</div>` +
     `<div data-role="flash" aria-label="Flashlight">${GLYPHS.flash}</div>` +
+    `<button type="button" data-role="mic" aria-label="Microphone" aria-pressed="false">${GLYPHS.mic}</button>` +
     `<button type="button" data-role="pause" aria-label="Menu">${GLYPHS.pause}</button>` +
     `<button type="button" data-role="map" aria-label="Large map" aria-pressed="false">${GLYPHS.close}</button></div>`
   const find = (selector: string) => layer.querySelector<HTMLElement>(selector)!
   const interact = find('[data-role="interact"]')
   interact.style.display = 'none'
+  const mic = find('[data-role="mic"]')
+  mic.style.display = 'none'
   const map = find('[data-role="map"]')
   map.style.display = 'none'
   return {
@@ -206,6 +217,7 @@ export function createTouchLayer(): TouchLayer {
     crouch: find('[data-role="crouch"]'),
     interact,
     flash: find('[data-role="flash"]'),
+    mic,
     pause: find('[data-role="pause"]'),
     map,
   }

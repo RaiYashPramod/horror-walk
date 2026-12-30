@@ -17,7 +17,7 @@ describe.each(VIEWS)('the HUD at $w × $h', (view) => {
 
   it('has every part, touch buttons included', () => {
     expect(rects.map(([name]) => name).sort()).toEqual(
-      ['crouch', 'flash', 'hold', 'interact', 'line', 'map', 'pause', 'stamina', 'strip', 'timer'])
+      ['crouch', 'flash', 'hold', 'interact', 'line', 'map', 'mic', 'pause', 'stamina', 'strip', 'timer', 'voice'])
   })
 
   it('has no part on top of another', () => {
@@ -54,7 +54,7 @@ describe.each(VIEWS)('the HUD at $w × $h', (view) => {
   })
 
   it('has targets big enough for a thumb', () => {
-    for (const [name, r] of rects) if (['crouch', 'flash', 'interact', 'map', 'pause'].includes(name)) expect(Math.min(r.w, r.h)).toBeGreaterThanOrEqual(44)
+    for (const [name, r] of rects) if (['crouch', 'flash', 'interact', 'map', 'mic', 'pause'].includes(name)) expect(Math.min(r.w, r.h)).toBeGreaterThanOrEqual(44)
   })
 })
 

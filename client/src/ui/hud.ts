@@ -32,6 +32,13 @@ ${rule('#hud-strip', 'strip')}
 #hud-strip .escaped { position: relative; border: 0; background: none; }
 #hud-strip .escaped::after { content: ''; position: absolute; left: 3px; top: -1px; width: 4px; height: 8px;
   border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+/* Speaking. */
+#hud-strip i.speaking { box-shadow: 0 0 0 1px ${SHADE}, 0 0 0 2.5px currentColor; }
+${rule('#hud-voice', 'voice')}
+#hud-voice { display: flex; align-items: center; gap: 6px; font-size: 13px; text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; opacity: 0.7; }
+#hud-voice svg { filter: drop-shadow(0 0 1px ${NIGHT}) drop-shadow(0 0 2px ${NIGHT}); }
+#hud-voice.live .slash { display: none; }
+#hud-voice.speaking { color: ${INK}; opacity: 1; }
 ${rule('#hud-top', 'timer')}
 #hud-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; }
 #hud-time { grid-column: 2; font-variant-numeric: tabular-nums; opacity: 0.85; }
@@ -75,6 +82,8 @@ const SIGN = EXIT_SIGN.map((line) => `<polyline points="${line.join(' ')}"/>`).j
 const BREAKER = '<svg viewBox="0 0 10 14" width="10" height="14" fill="currentColor"><path d="M6.8 0L.8 8h3.4L3 14l6.2-8.4H5.6z"/></svg>'
 const RUNNER = `<svg viewBox="0 0 14 14" width="${STAMINA.sign}" height="${STAMINA.sign}" fill="none" stroke="currentColor" stroke-width="1.4"
  stroke-linecap="round" stroke-linejoin="round"><circle cx="9.6" cy="2" r="1.1"/><path d="M3 6l2.2-1.8 2.8.4 1.6 2.2 2.4-.4M8 4.6L6 8.2l2.8 1.6-.6 3.2M6 8.2l-1.4 2.4-3.2.2"/></svg>`
+const MIC = `<svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.25"
+ stroke-linecap="round" stroke-linejoin="round"><path d="M7 1a2 2 0 012 2v3a2 2 0 01-4 0V3a2 2 0 012-2zM3 6.2a4 4 0 008 0M7 10.2V13"/><path class="slash" d="M2 1.5l10 11"/></svg>`
 const HTML = `<style>${CSS}</style>
 <div id="hud-strip"></div>
 <div id="hud-top" hidden><span id="hud-time"></span><div id="hud-goal"><span id="hud-pips" hidden>${BREAKER}<span id="hud-row"></span></span>
@@ -83,9 +92,12 @@ const HTML = `<style>${CSS}</style>
 <div id="hud-line" hidden></div>
 <div id="hud-hold" hidden><svg viewBox="0 0 44 44" width="44" height="44" fill="none" stroke="currentColor"><circle cx="22" cy="22" r="20.5" opacity="0.35"/><circle id="hud-ring" cx="22" cy="22" r="20.5" stroke-width="3" pathLength="${RING}" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg></div>
 <div id="hud-hint" hidden>E</div>
+<div id="hud-voice" hidden>${MIC}<span id="hud-voice-word"></span></div>
 <div id="hud-stamina" hidden>${RUNNER}<div id="hud-track"><div id="hud-fill"></div></div></div>`
 
 export type MateState = 'alive' | 'out' | 'escaped'
+export type VoiceState = 'off' | 'live' | 'muted' | 'speaking'
+const VOICE_WORDS: Record<VoiceState, string> = { off: 'Mic off', muted: 'Muted', live: '', speaking: '' }
 
 export interface HudView {
   now: number
@@ -101,7 +113,9 @@ export interface HudView {
   thrown: number
   exitOpen: boolean
   /** The other players. */
-  mates: readonly { state: MateState }[]
+  mates: readonly { state: MateState; speaking?: boolean }[]
+  /** This player's microphone; null hides it. */
+  voice?: VoiceState | null
   /** 0..1, how far the hold has got; null while there is nothing to hold. */
   hold: number | null
 }
@@ -135,6 +149,8 @@ export class Hud {
   private readonly hold = this.part('hud-hold')
   private readonly ring = this.root.querySelector('#hud-ring')!
   private readonly hint = this.part('hud-hint')
+  private readonly voice = this.part('hud-voice')
+  private readonly voiceWord = this.part('hud-voice-word')
   // Last values shown, so that the page is only touched when one changes.
   private seconds: number | null = null
   private left: number | null = null
@@ -144,6 +160,7 @@ export class Hud {
   private thrown = 0
   /** How the others are, as one number. */
   private team = 0
+  private mic: VoiceState | null = null
   private goal: 'pips' | 'sign' | null = null
   private said: keyof typeof LINES | 'going' | null = null
   private startedAt = -Infinity
@@ -165,6 +182,7 @@ export class Hud {
     this.showTeam(v.mates)
     this.showStamina(v)
     this.showHold(v)
+    this.showVoice(v.voice ?? null)
   }
 
   /** Call when the shutter opens on a new round: it says what there is to do. */
@@ -234,11 +252,20 @@ export class Hud {
 
   private showTeam(mates: HudView['mates']): void {
     let team = 0
-    for (let i = 0; i < mates.length; i++) team = team * 4 + (mates[i]!.state === 'alive' ? 1 : mates[i]!.state === 'out' ? 2 : 3)
+    for (let i = 0; i < mates.length; i++) team = team * 8 + (mates[i]!.speaking ? 4 : 0) + (mates[i]!.state === 'alive' ? 1 : mates[i]!.state === 'out' ? 2 : 3)
     if (team === this.team) return
     this.team = team
     count(this.strip, mates.length)
-    for (let i = 0; i < mates.length; i++) this.strip.children[i]!.className = mates[i]!.state
+    for (let i = 0; i < mates.length; i++) this.strip.children[i]!.className = mates[i]!.state + (mates[i]!.speaking ? ' speaking' : '')
+  }
+
+  private showVoice(mic: VoiceState | null): void {
+    if (mic === this.mic) return
+    this.mic = mic
+    this.voice.hidden = mic === null
+    if (mic === null) return
+    this.voice.className = mic === 'speaking' ? 'live speaking' : mic
+    this.voiceWord.textContent = VOICE_WORDS[mic]
   }
 
   private showStamina({ stamina, winded, sprinting }: HudView): void {

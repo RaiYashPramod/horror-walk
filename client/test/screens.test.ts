@@ -228,3 +228,34 @@ describe('tellApart', () => {
     expect(tellApart(['Asha', 'Asha (2)', 'Asha'])).toEqual(['Asha', 'Asha (2)', 'Asha (3)'])
   })
 })
+
+describe('voice', () => {
+  it('marks who speaks among the names, also when the list is made anew', () => {
+    const screens = new Screens()
+    const marked = () => [...document.querySelectorAll('.names li')].map((li) => li.classList.contains('speaking'))
+    screens.setSpeaking(0b10)
+    screens.show({ kind: 'lobby', prompt: '', names: ['ana', 'bo'] })
+    expect(marked()).toEqual([false, true])
+    screens.setSpeaking(0b01)
+    expect(marked()).toEqual([true, false])
+    screens.show({ kind: 'lobby', prompt: '', names: ['ana', 'bo', 'cy'] })
+    expect(marked()).toEqual([true, false, false])
+    screens.dispose()
+  })
+
+  it('is announced before the microphone is used, and only then', () => {
+    const said = () => document.getElementById('enter-prompt')!.textContent!.includes('Voice chat uses the microphone.')
+    setEnterPrompt(true, 'Click to enter', true)
+    expect(said()).toBe(true)
+    setEnterPrompt(false)
+    settings.mic = false
+    setEnterPrompt(true, 'Click to enter', true)
+    expect(said()).toBe(false)
+    setEnterPrompt(false)
+    settings.mic = true
+    // A walk without a server has nobody to talk to.
+    setEnterPrompt(true, 'Click to enter')
+    expect(said()).toBe(false)
+    setEnterPrompt(false)
+  })
+})

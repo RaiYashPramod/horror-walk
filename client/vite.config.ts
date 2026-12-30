@@ -19,6 +19,8 @@ const noDracoCopies: Plugin = {
   },
 }
 
+const server = process.env.MALL_SERVER ?? 'ws://127.0.0.1:8787'
+
 export default defineConfig({
   plugins: [noDracoCopies],
   resolve: { alias: { '@shared': shared } },
@@ -27,6 +29,6 @@ export default defineConfig({
   server: {
     fs: { allow: ['.', shared] },
     // The game server is reached through the page's own address, so a phone needs only this one port.
-    proxy: { '/ws': { target: process.env.MALL_SERVER ?? 'ws://127.0.0.1:8787', ws: true } },
+    proxy: { '/ws': { target: server, ws: true }, '/ice': { target: server.replace(/^ws/, 'http') } },
   },
 })

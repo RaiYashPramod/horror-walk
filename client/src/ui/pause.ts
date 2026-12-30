@@ -3,7 +3,7 @@ import { QUALITIES, SENSITIVITY_MAX, SENSITIVITY_MIN, settings as shared, type Q
 import { formatTime } from './hud'
 import { SHEET, SHEET_FITS } from './layout'
 import { claimModal, modalTaken, releaseModal } from './modal'
-import { calmSwitch, SWITCH_CSS, switchRow } from './switchRow'
+import { calmSwitch, SWITCH_CSS, voiceSwitch } from './switchRow'
 import { BLOOD, EASE, fade, FONT, INK, LAST_SECONDS, LINE, NIGHT, Z } from './theme'
 
 /**
@@ -32,7 +32,7 @@ const CSS = `
 #pause .settings { flex: 0 1 auto; min-height: 0; margin: 0 -8px; padding: 16px 8px 28px; display: flex; flex-direction: column; gap: 12px;
   overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: thin; scrollbar-color: ${fade(LINE, 0.5)} transparent;
   -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
-#pause .always { flex: none; display: flex; flex-direction: column; gap: 12px; }
+#pause .always, #pause .voice { flex: none; display: flex; flex-direction: column; gap: 12px; }
 #pause button { min-height: 44px; padding: 0 16px; font: inherit; color: inherit; background: transparent; cursor: pointer;
   border: 1px solid ${fade(LINE, 0.5)}; border-radius: 4px; }
 #pause button:hover { border-color: ${INK}; }
@@ -65,7 +65,7 @@ ${SWITCH_CSS}
   #pause header { height: ${SHEET.header}px; margin: 0; }
   #pause .settings { padding: ${SHEET.top}px 8px ${SHEET.fade}px; gap: ${SHEET.gap}px;
     -webkit-mask-image: linear-gradient(#000 calc(100% - ${SHEET.fade}px), transparent); mask-image: linear-gradient(#000 calc(100% - ${SHEET.fade}px), transparent); }
-  #pause .always { gap: ${SHEET.gap}px; }
+  #pause .always, #pause .voice { gap: ${SHEET.gap}px; }
   #pause fieldset { height: ${SHEET.rows.quality}px; }
   /* The note on one line, under the switch as well. */
   #pause .switch-row { height: ${SHEET.rows.calm}px; min-height: 0; }
@@ -81,7 +81,7 @@ ${SWITCH_CSS}
   #pause .slider input[type="range"] { grid-column: 2; grid-row: 1; }
   #pause .slider output { grid-column: 3; text-align: right; }
 }
-/* No room for the last row: so that it is not cut in half, the others fill all there is, and it begins below the fade. */
+/* No room for the last rows: so that they are not cut in half, the others fill all there is, and they begin below the fade. */
 @media (max-height: ${SHEET_FITS + INSET - 1}px) {
   #pause .settings { flex: 1 1 0; }
   #pause .always { min-height: 100%; }
@@ -182,13 +182,16 @@ export class PauseMenu {
     })
     quality.append(make('legend', 'Quality'), choices, make('small', 'Applies the next time the game loads.'))
     const calm = calmSwitch(settings)
-    const mic = switchRow('Microphone', 'Needs a secure connection')
+    const talk = voiceSwitch(settings)
+    const voices = slider('Voice volume', { min: 0, max: 100, step: 5 }, String, (v) => (settings.voiceVolume = v / 100))
 
     this.sure.hidden = true
     this.sure.append(make('span', 'Leave the game?'), button('Yes', () => this.onLeave()), this.no)
     const always = make('div', '', 'always')
     always.append(calm.row, volume.row, turning.row, quality)
-    this.body.append(always, mic.row)
+    const voice = make('div', '', 'voice')
+    voice.append(talk.row, voices.row)
+    this.body.append(always, voice)
     root.append(header, this.resume, this.body, this.leave, this.sure)
     document.body.append(this.style, root)
 
@@ -197,6 +200,8 @@ export class PauseMenu {
       turning.show(settings.sensitivity)
       radios.forEach((radio, i) => (radio.checked = QUALITIES[i] === settings.tier))
       calm.input.checked = settings.reduceIntensity
+      talk.input.checked = settings.mic
+      voices.show(Math.round(settings.voiceVolume * 100))
     }
     sync()
     this.forget = settings.onChange(sync)

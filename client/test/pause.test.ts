@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Settings } from '../src/game/settings'
 import { claimModal, releaseModal } from '../src/ui/modal'
 import { PauseMenu } from '../src/ui/pause'
+import { setVoiceNote, VOICE_NOTE } from '../src/ui/switchRow'
 
 let menu: PauseMenu
 let settings: Settings
@@ -106,7 +107,7 @@ describe('PauseMenu', () => {
   })
 
   it('puts what matters first', () => {
-    const order = ['Resume', 'Reduce intensity', 'Sound', 'Look sensitivity', 'Quality', 'Microphone', 'Leave game']
+    const order = ['Resume', 'Reduce intensity', 'Sound', 'Look sensitivity', 'Quality', 'Voice', 'Leave game']
     const places = order.map((name) => sheet().textContent!.indexOf(name))
     expect(places).toEqual([...places].sort((a, b) => a - b))
     expect(places).not.toContain(-1)
@@ -138,10 +139,21 @@ describe('PauseMenu', () => {
     expect(menu.isOpen).toBe(true)
   })
 
-  it('has no microphone yet, and says why', () => {
-    expect(field('Microphone').disabled).toBe(true)
-    expect(field('Microphone').closest('label')!.textContent).toContain('Needs a secure connection')
-    expect([field('Microphone').getAttribute('role'), field('Reduce intensity').getAttribute('role')]).toEqual(['switch', 'switch'])
+  it('has voice on until the player turns it off, and its volume apart from the rest', () => {
+    const voice = field('Voice')
+    expect([voice.checked, voice.disabled, voice.getAttribute('role')]).toEqual([true, false, 'switch'])
+    voice.click()
+    slide(field('Voice volume'), '40')
+    expect([settings.mic, settings.voiceVolume, settings.volume]).toEqual([false, 0.4, 0.8])
+    settings.mic = true
+    expect(voice.checked).toBe(true)
+  })
+
+  it('says under the switch why there is no microphone', () => {
+    setVoiceNote('Mic blocked.')
+    expect(field('Voice').closest('label')!.textContent).toBe('VoiceMic blocked.')
+    setVoiceNote(VOICE_NOTE)
+    expect(field('Voice').closest('label')!.textContent).toContain(VOICE_NOTE)
   })
 
   it('leaves only after a second yes', () => {

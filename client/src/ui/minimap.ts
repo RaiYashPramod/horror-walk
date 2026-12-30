@@ -11,7 +11,7 @@ export interface MinimapView {
   explored: Explored
   /** `yaw` in radians. */
   me: { pos: Vec2; yaw: number }
-  mates: { pos: Vec2; state: MateState }[]
+  mates: { pos: Vec2; state: MateState; speaking?: boolean }[]
   breakers: { pos: Vec2; thrown: boolean; seen: boolean }[]
   exitSeen: boolean
   doors: Doors
@@ -207,9 +207,9 @@ export class Minimap {
     changed = this.note(Math.round(v.me.yaw / STEP_YAW)) || changed
     changed = this.note(v.mates.length) || changed
     for (let i = 0; i < v.mates.length; i++) {
-      const { pos, state } = v.mates[i]!
+      const { pos, state, speaking } = v.mates[i]!
       changed = this.noteAt(pos) || changed
-      changed = this.note(state === 'alive' ? 0 : state === 'out' ? 1 : 2) || changed
+      changed = this.note((state === 'alive' ? 0 : state === 'out' ? 1 : 2) + (speaking ? 4 : 0)) || changed
     }
     for (let i = 0; i < v.breakers.length; i++) {
       const { pos, seen, thrown } = v.breakers[i]!
@@ -302,12 +302,16 @@ export class Minimap {
     ctx.stroke()
   }
 
-  private drawMate(ctx: CanvasRenderingContext2D, { pos, state }: { pos: Vec2; state: MateState }): void {
+  private drawMate(ctx: CanvasRenderingContext2D, { pos, state, speaking }: MinimapView['mates'][number]): void {
     this.at(ctx, pos)
     ctx.beginPath()
     ctx.arc(0, 0, this.small ? 2 : 3, 0, 2 * Math.PI)
     if (state === 'alive') ctx.fill()
     else ctx.stroke()
+    if (!speaking) return
+    ctx.beginPath()
+    ctx.arc(0, 0, this.small ? 4.5 : 6, 0, 2 * Math.PI)
+    ctx.stroke()
   }
 
   private drawMe(ctx: CanvasRenderingContext2D, me: { pos: Vec2; yaw: number }): void {

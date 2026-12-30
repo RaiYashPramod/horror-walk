@@ -43,11 +43,29 @@ export function switchRow(label: string, note: string, onChange?: (on: boolean) 
 export const calmSwitch = (settings: Settings = shared) =>
   switchRow('Reduce intensity', 'Softer scare, calmer lamps, no blood.', (on) => (settings.reduceIntensity = on))
 
-/** What everybody is told before going in, and the switch for it. */
-export function contentWarning(): HTMLElement[] {
+export const VOICE_NOTE = 'Players near you hear you.'
+let voiceNote = VOICE_NOTE
+
+/** What to say under the switch for voice, wherever it is. */
+export function setVoiceNote(text: string): void {
+  voiceNote = text
+  for (const row of document.querySelectorAll('.voice-row small')) row.textContent = text
+}
+
+export function voiceSwitch(settings: Settings = shared): ReturnType<typeof switchRow> {
+  const voice = switchRow('Voice', voiceNote, (on) => (settings.mic = on))
+  voice.row.classList.add('voice-row')
+  return voice
+}
+
+/** What everybody is told before going in, and the switch for it. `voice` where the microphone is about to be used. */
+export function contentWarning(voice = false): HTMLElement[] {
   const warning = document.createElement('p')
   warning.textContent = 'Contains flashing lights, loud sounds and blood.'
   const calm = calmSwitch()
   calm.input.checked = shared.reduceIntensity
-  return [warning, calm.row]
+  if (!voice || !shared.mic) return [warning, calm.row]
+  const mic = document.createElement('p')
+  mic.textContent = 'Voice chat uses the microphone.'
+  return [warning, mic, calm.row]
 }

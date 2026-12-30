@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import doc from '@shared/protocol.md?raw'
 import {
   decodeServer, encodeClient, pitchToRad, yawToRad,
-  PF_ALIVE, PF_CAUGHT, PF_CONNECTED, PF_CROUCHED, PF_ESCAPED, PF_FLASHLIGHT, PF_SPRINTING,
+  MAX_SIGNAL, PF_ALIVE, PF_CAUGHT, PF_CONNECTED, PF_CROUCHED, PF_ESCAPED, PF_FLASHLIGHT, PF_SPRINTING,
   type ClientMsg, type ServerMsg,
 } from '../src/net/codec'
 import { MallMap } from '../src/sim/map'
@@ -51,6 +51,7 @@ const clientCases: Record<string, ClientMsg> = {
   Input: { t: 'input', inp },
   Ping: { t: 'ping', nonce: 7, clientMs: 1000 },
   Start: { t: 'start' },
+  Signal: { t: 'signal', to: 2, data: Uint8Array.of(0x68, 0x69) },
 }
 
 const header = { tick: 300, phase: 2, timeLeftS: 479, lightStage: 0, ackSeq: 42, stamina: 1 }
@@ -88,6 +89,8 @@ const serverCases: Record<string, ServerMsg> = {
     teamScore: 175,
   },
   Reject: { t: 'reject', reason: 2 },
+  // Not empty, but the second of its name: the first is the client's.
+  'Signal (empty)': { t: 'signal', from: 0, data: Uint8Array.of(0x68, 0x69) },
   MapData: {
     t: 'mapData',
     data: {
@@ -157,8 +160,8 @@ function countFields(key: string, bytes: Uint8Array): number[] {
 }
 
 describe('decodeServer on bad input', () => {
-  // A map that is cut short is still a MapData: it has to be noticed, not dropped. See mapAssembler.test.ts.
-  it.each(serverExamples.filter(([key]) => key !== 'MapData'))('rejects every prefix of %s and a trailing byte', (_, bytes) => {
+  // A Signal has no length of its own, and a map that is cut short is still a MapData: it has to be noticed, not dropped. See mapAssembler.test.ts.
+  it.each(serverExamples.filter(([key]) => key !== 'MapData' && !key.startsWith('Signal')))('rejects every prefix of %s and a trailing byte', (_, bytes) => {
     for (let n = 0; n < bytes.length; n++) expect(decodeServer(bytes.subarray(0, n))).toBeNull()
     expect(decodeServer(Uint8Array.of(...bytes, 0))).toBeNull()
   })
@@ -347,4 +350,11 @@ describe('encodeClient', () => {
   it('throws rather than truncating into a buffer that is too small', () => {
     expect(() => encodeClient(clientCases.Input, new Uint8Array(15))).toThrow(RangeError)
   })
+})
+
+it('takes a Signal of the most bytes there may be, and none without any', () => {
+  const data = new Uint8Array(MAX_SIGNAL).fill(7)
+  expect(encodeClient({ t: 'signal', to: 3, data })).toEqual(Uint8Array.of(5, 3, ...data))
+  expect(decodeServer(Uint8Array.of(0x8a, 1, ...data))).toEqual({ t: 'signal', from: 1, data })
+  expect(decodeServer(Uint8Array.of(0x8a, 1))).toBeNull()
 })
