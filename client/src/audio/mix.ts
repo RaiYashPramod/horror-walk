@@ -18,8 +18,10 @@ export function footstepIntervalMs(speed: Pace): number {
   return STEP_MS[speed]
 }
 
-/** Peak level of one's own steps. Crouching is nearly free; sprinting is an alarm. */
-export const STEP_LEVEL = { crouch: 0.07, walk: 0.3, sprint: 0.9 }
+/** Peak level of one's own steps, which go with the noise meter: next to nothing crouched, soft walking, loud running. */
+export const STEP_LEVEL = { crouch: 0.02, walk: 0.106, sprint: 0.45 }
+/** Of somebody else's, right beside one: they tell where the others are. From 3 m on they are no louder than one's own. */
+export const OTHER_STEP_LEVEL = { crouch: 0.035, walk: 0.18, sprint: 0.75 }
 
 export const paceOf = (w: { sprinting: boolean; crouched: boolean }): Pace =>
   w.crouched ? 'crouch' : w.sprinting ? 'sprint' : 'walk'

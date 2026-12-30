@@ -7,7 +7,7 @@ import type { Vec2 } from '../sim/types'
 import { Ambience, Breath, Buzz } from './beds'
 import { hallImpulse, limitCurve, noiseBuffer } from './buffers'
 import {
-  airLowpassHz, ENTITY_REACH, entityStepMs, footstepIntervalMs, heard, heartBpm, paceOf, PLAYER_REACH, Rhythm, STEP_LEVEL, threatMix,
+  airLowpassHz, ENTITY_REACH, entityStepMs, footstepIntervalMs, heard, heartBpm, OTHER_STEP_LEVEL, paceOf, PLAYER_REACH, Rhythm, STEP_LEVEL, threatMix,
 } from './mix'
 import { Shriek } from './shriek'
 import * as S from './sounds'
@@ -365,7 +365,7 @@ export class AudioEngine {
       const pace = w?.moving ? paceOf(w) : null
       if (!this.otherStrides[i]!.due(dtMs, pace ? footstepIntervalMs(pace) : 0)) continue
       // Everybody walks a little differently.
-      this.playAt(this.around, S.STEP, w!.pos, STEP_LEVEL[pace!] * this.vary(0.12), PLAYER_REACH, FLOOR, (0.88 + 0.08 * i) * this.vary(0.06))
+      this.playAt(this.around, S.STEP, w!.pos, OTHER_STEP_LEVEL[pace!] * this.vary(0.12), PLAYER_REACH, FLOOR, (0.88 + 0.08 * i) * this.vary(0.06))
     }
   }
 

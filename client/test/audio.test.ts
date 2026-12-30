@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { limitCurve, noiseBuffer } from '../src/audio/buffers'
 import { AudioEngine, type AudioView, type OneShot, type Walker } from '../src/audio/engine'
 import {
-  airLowpassHz, ENTITY_REACH, entityStepMs, footstepIntervalMs, heard, heartBpm, Motion, Rhythm, threatMix,
+  airLowpassHz, ENTITY_REACH, entityStepMs, footstepIntervalMs, heard, heartBpm, Motion, OTHER_STEP_LEVEL, PLAYER_REACH, Rhythm, STEP_LEVEL, threatMix,
 } from '../src/audio/mix'
 import { AudioScene, playCues } from '../src/audio/scene'
 import * as S from '../src/audio/sounds'
@@ -62,17 +62,42 @@ describe('footsteps', () => {
     expect(played(S.STEP)).toBe(0)
   })
 
-  it('are at least 12 dB quieter crouched than sprinting', async () => {
-    const loudest = async (gait: Partial<Walker>) => {
-      const { ctx, run } = await engine()
-      const silent = new Set(ctx.nodes.filter((n) => n.kind === 'gain' && n.gain.target === 0))
-      run(40, scene({ me: walker({ moving: true, ...gait }) }))
-      // The hiss of a step is the only gain that opens beyond 0..1 by the recipe's level.
-      const hiss = [...silent].filter((n) => n.outputs[0]?.kind === 'filter')
-      return Math.max(...hiss.flatMap((n) => n.gain.events.map((e: { value: number }) => e.value)))
-    }
-    const ratio = (await loudest({ sprinting: true })) / (await loudest({ crouched: true }))
-    expect(20 * Math.log10(ratio)).toBeGreaterThanOrEqual(12)
+  /** The most that the hiss of a step opens to, the only gain that goes beyond 0..1 by the recipe's level. */
+  const loudest = async (view: AudioView, recipe = S.STEP) => {
+    const { ctx, run } = await engine()
+    const silent = new Set(ctx.nodes.filter((n) => n.kind === 'gain' && n.gain.target === 0))
+    run(70, view)
+    const hiss = [...silent].filter((n) => n.outputs[0]?.kind === 'filter')
+    return Math.max(...hiss.flatMap((n) => n.gain.events.map((e: { value: number }) => e.value))) / recipe.noise!.level
+  }
+  const PACES = [['crouch', { crouched: true }], ['walk', {}], ['sprint', { sprinting: true }]] as const
+  const dB = (ratio: number) => 20 * Math.log10(ratio)
+
+  it.each(PACES)('are as loud as set for the player at a %s', async (pace, gait) => {
+    expect(STEP_LEVEL).toEqual({ crouch: 0.02, walk: 0.106, sprint: 0.45 })
+    expect(await loudest(scene({ me: walker({ moving: true, ...gait }) }))).toBeCloseTo(STEP_LEVEL[pace], 5)
+  })
+
+  it('are 9 dB softer walking and 6 dB running than they were, and tell the paces apart as the noise meter does', () => {
+    expect(dB(STEP_LEVEL.walk / 0.3)).toBeCloseTo(-9, 1)
+    expect(dB(STEP_LEVEL.sprint / 0.9)).toBeCloseTo(-6, 1)
+    expect(dB(STEP_LEVEL.walk / STEP_LEVEL.crouch)).toBeGreaterThan(12)
+    expect(dB(STEP_LEVEL.sprint / STEP_LEVEL.walk)).toBeGreaterThan(12)
+  })
+
+  it.each(PACES)('of somebody at a %s 3 m away are no louder than one\'s own, but not much softer', async (pace, gait) => {
+    expect(OTHER_STEP_LEVEL).toEqual({ crouch: 0.035, walk: 0.18, sprint: 0.75 })
+    const theirs = await loudest(scene({ me: null, others: [walker({ pos: { x: 3, z: 0 }, moving: true, ...gait })] }))
+    expect(theirs).toBeCloseTo(OTHER_STEP_LEVEL[pace] * heard(3, PLAYER_REACH), 5)
+    expect(dB(theirs / STEP_LEVEL[pace])).toBeLessThanOrEqual(0)
+    expect(dB(theirs / STEP_LEVEL[pace])).toBeGreaterThan(-3)
+  })
+
+  it('of the entity are as loud as ever: over the player\'s own walk from 10 m off', async () => {
+    const tread = (z: number) => loudest(scene({ me: null, entity: { pos: { x: 0, z }, state: 1, moving: true, hunting: false } }), S.TREAD)
+    expect(await tread(3)).toBeCloseTo(heard(3, ENTITY_REACH), 5)
+    expect(await tread(10)).toBeCloseTo(heard(10, ENTITY_REACH), 5)
+    expect(dB((await tread(10)) / STEP_LEVEL.walk)).toBeGreaterThan(6)
   })
 
   it('come one at a time after a long frame', () => {
