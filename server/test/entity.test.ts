@@ -217,6 +217,39 @@ test('losing its prey does not give it its breath back: seen again too soon, it 
   expect(e.charge).toBe(ENTITY_CHARGE_TICKS)
 })
 
+test('a charge cut short leaves it as winded as a whole one: seen for 20 ticks, hidden for 60, seen again', () => {
+  for (const [stage, rest] of [[0, 150], [1, 120], [2, 90]] as const) {
+    const m = entity_test_hall()
+    const e = entity_test_at(m, entity_test_mid(20, 4), 'Wander')
+    const step = (players: Seen[]): void => void entity_step(e, m, players, [], 200, stage, MAP_TEST_OPEN)
+    for (let i = 0; i < 20; i++) step([entity_test_seen(1, entity_test_mid(20, 36))])
+    expect(e.charge).toBeGreaterThan(0)
+    for (let i = 0; i < 60; i++) step([])
+    expect([e.state, e.charge, e.winded]).toEqual(['Search', 0, rest])
+    const beside = (): Seen[] => [entity_test_seen(1, spot(e.pos.x, e.pos.z - 1.4))]
+    for (let i = 1; i < rest; i++) {
+      const from = e.pos
+      step(beside())
+      expect([e.state, entity_wire(e)]).toEqual(['Hunt', 6])
+      expect(dist(from, e.pos)).toBeLessThanOrEqual(2 / 30 + 0.001)
+    }
+    step(beside())
+    expect(entity_wire(e)).toBe(3)
+  }
+})
+
+test('it gets its breath back while it holds somebody or is stunned, but a grab in a charge costs it that', () => {
+  const m = entity_test_hall()
+  const e = entity_test_at(m, entity_test_mid(20, 10), 'Hunt')
+  e.charge = 50
+  entity_hold(e, 1, entity_test_mid(20, 11))
+  expect(e.winded).toBe(150)
+  entity_test_run(e, m, 40)
+  entity_stun(e)
+  entity_test_run(e, m, 60)
+  expect([e.state, e.winded]).toEqual(['Stunned', 50])
+})
+
 test('holding somebody it does nothing else; stunned it stands for 120 ticks, and then searches where it is', () => {
   const m = entity_test_hall()
   const pos = entity_test_mid(20, 10)

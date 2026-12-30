@@ -17,7 +17,8 @@ const INPUT_VECTOR = u8(0x02, 0x2A, 0, 0, 0, 0x10, 0, 0, 0, 0x7F, 0x81, 0x00, 0x
 
 /** A Hello with a `name_len` byte of `declared` followed by `name`. */
 function hello(declared: number, name: Uint8Array): Uint8Array {
-  return u8(0x01, 3, ...Array.from({ length: 16 }, (_, i) => i), declared, ...name)
+  return u8(0x01, 3, ...Array.from({ length: 16 }, (_, i) => i),
+    ...Array.from({ length: 16 }, (_, i) => 0xF0 + i), declared, ...name)
 }
 
 function check_rejected(bytes: Uint8Array): void {
@@ -49,7 +50,8 @@ test('button bits are distinct', () => {
 })
 
 test('hello decodes with a 3-byte name', () => {
-  const { ver, token, name } = decoded('Hello', hello(3, ascii('bob')))
+  const { ver, token, browser, name } = decoded('Hello', hello(3, ascii('bob')))
+  expect([browser[0], browser[15]]).toEqual([0xF0, 0xFF])
   expect(ver).toBe(3)
   expect(token[0]).toBe(0)
   expect(token[15]).toBe(15)
@@ -58,7 +60,8 @@ test('hello decodes with a 3-byte name', () => {
 
 // The Hello example in `shared/protocol.md`.
 test('hello wire bytes', () => {
-  const want = [1, 3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 3, 0x62, 0x6F, 0x62]
+  const want = [1, 3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF, 3, 0x62, 0x6F, 0x62]
   expect([...hello(3, ascii('bob'))]).toEqual(want)
 })
 
@@ -71,12 +74,12 @@ test('hello accepts an empty and a 16-byte name, and passes the version through'
 })
 
 // The session layer answers it with Reject 2, so it has to get that far.
-test('a version 1 hello still decodes, with its version', () => {
-  const old = hello(3, ascii('bob'))
-  old[1] = 1
-  const { ver, name } = decoded('Hello', old)
-  expect(ver).toBe(1)
-  expect(name).toBe('bob')
+test('a hello of an older version, which is shorter, still decodes to its version', () => {
+  for (const v of [1, 2]) {
+    const old = u8(1, v, ...new Uint8Array(16), 3, 0x62, 0x6F, 0x62)
+    expect(decoded('Hello', old).ver).toBe(v)
+    expect(decoded('Hello', u8(1, v)).ver).toBe(v)
+  }
 })
 
 test('hello with name_len 17 is rejected', () => {
@@ -225,7 +228,7 @@ function sample_entity(): EntitySnap {
   return { state: 5, floor: 0, x: 4000, z: -4000, yaw: 32768 }
 }
 
-// Header 19 + 11 per player + ent_flags 1 + entity 8 (if present).
+// Header 19 + 14 per player + ent_flags 1 + entity 8 (if present).
 test('snapshot with 4 players is 84 bytes with the entity and 76 without', () => {
   const with_entity = new Bytes()
   encode_snapshot(with_entity, sample_snapshot(4, sample_entity()))
@@ -437,9 +440,10 @@ describe('values that do not fit', () => {
 
   test('a hello keeps nothing of the buffer it came in, which may be part of a larger one', () => {
     const pool = Buffer.concat([u8(9, 9, 9), hello(3, ascii('bob')), u8(9)])
-    const { token, name } = decoded('Hello', pool.subarray(3, pool.length - 1))
+    const { token, browser, name } = decoded('Hello', pool.subarray(3, pool.length - 1))
     pool.fill(0xFF)
     expect([...token]).toEqual(Array.from({ length: 16 }, (_, i) => i))
+    expect(browser[0]).toBe(0xF0)
     expect(name).toBe('bob')
   })
 

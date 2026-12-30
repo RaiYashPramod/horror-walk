@@ -3,7 +3,8 @@ import type { MapDataPart, MapHead, Room } from '../sim/map'
 import type { Doors, Input } from '../sim/types'
 
 export type ClientMsg =
-  | { t: 'hello'; token: Uint8Array; name: string }
+  /** `browser` is the same for every tab of one. */
+  | { t: 'hello'; token: Uint8Array; browser: Uint8Array; name: string }
   | { t: 'input'; inp: Input }
   | { t: 'ping'; nonce: number; clientMs: number }
   | { t: 'start' }
@@ -115,7 +116,7 @@ let outView: DataView
 export function encodeClient(m: ClientMsg, out?: Uint8Array): Uint8Array {
   // encodeInto stops before a character that does not fit, so long names cut cleanly.
   const nameLen = m.t === 'hello' ? encoder.encodeInto(m.name, nameScratch).written : 0
-  const size = m.t === 'hello' ? 19 + nameLen : m.t === 'input' ? 16 : m.t === 'ping' ? 9 : m.t === 'signal' ? 2 + m.data.length : 1
+  const size = m.t === 'hello' ? 35 + nameLen : m.t === 'input' ? 16 : m.t === 'ping' ? 9 : m.t === 'signal' ? 2 + m.data.length : 1
   const buf = out ?? new Uint8Array(size)
   if (buf !== outBuf) {
     outBuf = buf
@@ -126,10 +127,11 @@ export function encodeClient(m: ClientMsg, out?: Uint8Array): Uint8Array {
     case 'hello':
       v.setUint8(0, 0x01)
       v.setUint8(1, PROTOCOL_VERSION)
-      buf.fill(0, 2, 18)
+      buf.fill(0, 2, 34)
       buf.set(m.token.subarray(0, 16), 2)
-      v.setUint8(18, nameLen)
-      buf.set(nameScratch.subarray(0, nameLen), 19)
+      buf.set(m.browser.subarray(0, 16), 18)
+      v.setUint8(34, nameLen)
+      buf.set(nameScratch.subarray(0, nameLen), 35)
       break
     case 'input': {
       const { inp } = m

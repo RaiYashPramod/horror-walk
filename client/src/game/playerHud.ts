@@ -28,6 +28,7 @@ export class PlayerHud {
   /** The breaker that the ring is for, or −1. */
   private holding = -1
   private mapShown = false
+  private struggling = false
 
   constructor(private readonly input: InputSource) {
     this.hud = new Hud({ touch: input instanceof TouchInput })
@@ -41,7 +42,8 @@ export class PlayerHud {
       mates: [], breakers: [], voice: null, noise: null, escapes: 0, held: null,
       map: NOWHERE, explored: new Explored(NOWHERE), me: { pos: { x: 0, z: 0 }, yaw: 0 }, exitSeen: false, doors: { gate: false, exit: false },
     }
-    input.onPause(() => this.pause.open())
+    // A panicked Esc is no wish for the menu.
+    input.onPause(() => this.struggling || this.pause.open())
     input.onMap((large) => this.minimap.setLarge(large))
     input.onUnpause(() => this.pause.finish())
     this.pause.onToggle = (open) => {
@@ -102,6 +104,7 @@ export class PlayerHud {
 
   /** While the player is held; null when they are not. */
   setStruggle(view: StruggleView | null): void {
+    this.struggling = view !== null
     this.prompt.update(view, this.view.now)
   }
 

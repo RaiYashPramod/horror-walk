@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defaultName, forgetName, rememberedName, rememberName, serverUrl, sessionToken } from '../src/game/identity'
+import { browserId, defaultName, forgetName, rememberedName, rememberName, serverUrl, sessionToken } from '../src/game/identity'
 import { cleanName, tellApart } from '../src/game/names'
 import { settings } from '../src/game/settings'
 import { modalTaken } from '../src/ui/modal'
@@ -197,6 +197,18 @@ describe('identity', () => {
     const token = sessionToken()
     expect(token).toHaveLength(16)
     expect(sessionToken()).toEqual(token)
+  })
+
+  it('is another session in every tab, but the same browser', () => {
+    const [token, browser] = [sessionToken(), browserId()]
+    expect(browser).toHaveLength(16)
+    expect(browser).not.toEqual(token)
+    // What a new tab has: nothing of the session, all of the browser.
+    sessionStorage.clear()
+    expect(sessionToken()).not.toEqual(token)
+    expect(browserId()).toEqual(browser)
+    localStorage.clear()
+    expect(browserId()).not.toEqual(browser)
   })
 
   it('finds the server', () => {

@@ -71,6 +71,13 @@ export const WORLD_CAUGHT = 32
 export const WORLD_CONNECTED = 64
 export const WORLD_HELD = 128
 
+/**
+ * Whoever has not done anything yet since they joined may still be loading the page or reading its warning: nothing takes
+ * hold of them until they do, for this many ticks of the round at most, nor for so many after they have.
+ */
+export const WORLD_ARRIVING_TICKS = 600
+export const WORLD_ARRIVED_IMMUNE = 90
+
 const U8_MAX = 0xff
 const U32_MAX = 0xffffffff
 
@@ -81,6 +88,8 @@ export interface Player {
   conn: number | null
   /** 16 bytes. */
   token: Uint8Array
+  /** 16 bytes, the same for all tabs of one browser. */
+  browser: Uint8Array
   name: string
   st: PlayerState
   outcome: Outcome
@@ -110,8 +119,12 @@ export interface Player {
   grabs: number
   /** Present exactly while it has. */
   held: Struggle | null
-  /** Ticks for which they cannot be grabbed, having just torn loose or come in. */
+  /** Ticks for which they cannot be grabbed, having just torn loose or begun to play. */
   immune: number
+  /** An input of theirs has moved them or pressed a button since they joined. Until then nobody may be there to play. */
+  arrived: boolean
+  /** Ticks for which that keeps them from being grabbed. */
+  arriving: number
   /** Inputs this player may still have applied; see `WORLD_ALLOWANCE`. */
   allowance: number
   /** Messages and bytes they may still have passed on, as of `signal_tick`. A new connection does not refill them. */
@@ -139,11 +152,11 @@ export class World {
   players: Player[] = []
   /**
    * The rows of those who escaped or were caught this round and whose place has been given up since. Their ids may be
-   * other players' by now. Never more than there are places: whoever takes one of these only watches.
+   * other players' by now. There may be more than there are places: who comes after them can be caught as well.
    */
   done: ResultRow[] = []
-  /** Tokens of those who were in this round and whose place has been given up since: they do not get another life in it. */
-  spent: Uint8Array[] = []
+  /** Those who were in this round and whose place has been given up since: they do not get another life in it. */
+  spent: Pick<Player, 'token' | 'browser'>[] = []
   hist: History = history_new()
   /** A u64. */
   seed: bigint
@@ -284,6 +297,7 @@ export function world_move_players(w: World, noises: Noise[]): number[] {
       p.allowance -= 1
       applied = true
       world_note_press(p, inp, w.tick)
+      if (!p.arrived && (inp.mx !== 0 || inp.mz !== 0 || inp.buttons !== 0)) world_arrive(p)
       const from = p.st.pos
       p.st = move_step(p.st, p.held === null ? inp : world_pinned(inp), w.map, doors)
       p.last_seq = inp.seq
@@ -306,6 +320,15 @@ export function world_move_players(w: World, noises: Noise[]): number[] {
   }
   return holding
 }
+
+/** They have begun to play. */
+function world_arrive(p: Player): void {
+  p.arrived = true
+  if (p.arriving > 0) p.immune = Math.max(p.immune, WORLD_ARRIVED_IMMUNE)
+  p.arriving = 0
+}
+
+const world_immune = (p: Player): boolean => p.immune > 0 || p.arriving > 0
 
 /** All that somebody held can still do is look about and use the torch. */
 function world_pinned(inp: Input): Input {
@@ -370,7 +393,7 @@ function world_let_out(w: World, ev: GameEvent[]): void {
 export function world_seen(w: World): Seen[] {
   const seen: Seen[] = []
   for (const p of w.players) {
-    if (p.outcome === 'Inside') seen.push({ id: p.id, st: { ...p.st } })
+    if (p.outcome === 'Inside') seen.push({ id: p.id, st: { ...p.st }, immune: world_immune(p) })
   }
   return seen
 }
@@ -382,7 +405,10 @@ function world_step_entity(w: World, noises: readonly Noise[], ev: GameEvent[]):
   const seen = world_seen(w)
   const act = entity_step(e, w.map, seen, noises, w.round.phase_ticks, speed_stage(w.round), round_doors(w.round))
   world_answer_grab(w, e, act.grabbed, ev)
-  for (const p of w.players) p.immune = Math.max(p.immune - 1, 0)
+  for (const p of w.players) {
+    p.immune = Math.max(p.immune - 1, 0)
+    p.arriving = Math.max(p.arriving - 1, 0)
+  }
 }
 
 function world_answer_grab(w: World, e: Entity, grabbed: number | null, ev: GameEvent[]): void {
@@ -393,7 +419,7 @@ function world_answer_grab(w: World, e: Entity, grabbed: number | null, ev: Game
   }
   if (grabbed === null) return
   const i = world_index(w, grabbed)
-  if (i !== null && at(w.players, i).immune === 0 && world_judge_grab(w, i, e.pos)) {
+  if (i !== null && !world_immune(at(w.players, i)) && world_judge_grab(w, i, e.pos)) {
     world_seize(w, i, e, ev)
   } else {
     entity_reject_grab(e)
@@ -474,7 +500,9 @@ function world_advance_round(w: World, ev: GameEvent[]): void {
   if (gate_opens_this_tick(w.round)) {
     // In before the gate opens, or the round would end at once for want of players.
     for (const p of w.players) {
-      if (p.outcome === 'InLobby') p.outcome = 'Inside'
+      if (p.outcome !== 'InLobby') continue
+      p.outcome = 'Inside'
+      p.arriving = p.arrived ? 0 : WORLD_ARRIVING_TICKS
     }
   }
   const inside = world_seen(w)
@@ -495,6 +523,7 @@ function world_advance_round(w: World, ev: GameEvent[]): void {
         p.grabs = 0
         p.held = null
         p.immune = 0
+        p.arriving = 0
         world_clear_inputs(p)
       }
       break
@@ -521,11 +550,16 @@ function world_advance_round(w: World, ev: GameEvent[]): void {
   }
 }
 
-/** Whether somebody new may still come into the round that is on: until the first of them is out by the exit. */
-export function world_admits(w: World, token: Uint8Array): boolean {
+/**
+ * Whether somebody new may still come into the round that is on: until the first of them is out by the exit, and not if
+ * they have had their life in it. That is so for whoever comes from a browser whose player was caught in it or has left
+ * it. One with a player who is alive and there may have another.
+ */
+export function world_admits(w: World, token: Uint8Array, browser: Uint8Array): boolean {
   const out = outcome_wire('Escaped')
   return w.round.phase === 'Round' && !w.players.some((p) => p.outcome === 'Escaped')
-    && !w.done.some((row) => row.outcome === out) && !w.spent.some((t) => same_token(t, token))
+    && !w.done.some((row) => row.outcome === out) && !w.spent.some((s) => same_token(s.token, token) || same_token(s.browser, browser))
+    && !w.players.some((p) => same_token(p.browser, browser) && (p.outcome === 'Caught' || (p.outcome === 'Inside' && p.conn === null)))
 }
 
 export const same_token = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i])
@@ -581,7 +615,7 @@ function world_remove_gone(w: World, out: Outbound[]): void {
     if (!world_expired(p)) continue
     removed = true
     if (p.outcome === 'Escaped' || p.outcome === 'Caught') w.done.push(world_row(p))
-    if (p.outcome !== 'InLobby' && p.outcome !== 'Spectating') w.spent.push(p.token)
+    if (p.outcome !== 'InLobby' && p.outcome !== 'Spectating') w.spent.push({ token: p.token, browser: p.browser })
   }
   if (!removed) return
   w.players = w.players.filter((p) => !world_expired(p))

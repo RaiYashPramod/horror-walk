@@ -14,19 +14,28 @@ const PHASES = ['Countdown', 'Lobby', 'Results', 'Round']
 test.each([
   {
     name: 'solo-escaped', ticks: 1417, messages: 723, bytes: 30884, most_thrown: 2, most_light_stage: 0,
-    most_grabs: 0, freed: 0, outcomes: ['Escaped', 'InLobby', 'Inside'],
+    most_grabs: 0, freed: 0, joined: 0, taken_over: 0, dropped: 0,
+    outcomes: ['Escaped', 'InLobby', 'Inside'],
   },
   {
     name: 'solo-caught', ticks: 1455, messages: 710, bytes: 35468, most_thrown: 1, most_light_stage: 0,
-    most_grabs: 3, freed: 2, outcomes: ['Caught', 'InLobby', 'Inside'],
+    most_grabs: 3, freed: 2, joined: 0, taken_over: 0, dropped: 0,
+    outcomes: ['Caught', 'InLobby', 'Inside'],
   },
   {
     name: 'solo-out-of-time', ticks: 1020, messages: 510, bytes: 24394, most_thrown: 1, most_light_stage: 0,
-    most_grabs: 0, freed: 0, outcomes: ['Caught', 'InLobby', 'Inside'],
+    most_grabs: 0, freed: 0, joined: 0, taken_over: 0, dropped: 0,
+    outcomes: ['Caught', 'InLobby', 'Inside'],
   },
   {
     name: 'four-lights-fail', ticks: 2139, messages: 4362, bytes: 373740, most_thrown: 3, most_light_stage: 1,
-    most_grabs: 3, freed: 3, outcomes: ['Caught', 'Escaped', 'InLobby', 'Inside'],
+    most_grabs: 3, freed: 3, joined: 0, taken_over: 0, dropped: 0,
+    outcomes: ['Caught', 'Escaped', 'InLobby', 'Inside'],
+  },
+  {
+    name: 'late-and-dropped', ticks: 1564, messages: 2171, bytes: 147281, most_thrown: 3, most_light_stage: 0,
+    most_grabs: 1, freed: 1, joined: 1, taken_over: 1, dropped: 1,
+    outcomes: ['Caught', 'Escaped', 'InLobby', 'Inside'],
   },
 ])('recorded: $name goes as it was recorded', ({ name, outcomes, ...counts }) => {
   const { phases, outcomes: had, ...rest } = replay(recording(name))

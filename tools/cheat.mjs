@@ -17,8 +17,8 @@
 // the same input again and again, a count of its own and a message for another player. What counts is what the observer
 // is told. The third grab must be the end whatever it sends.
 //
-// Caught, it tries to come back into the same round alive: on another connection at once, and as a newcomer once its place
-// has been given up.
+// Caught, it tries to come back into the same round alive: on another connection at once, in a new tab, and as a
+// newcomer once its place has been given up.
 //
 // Last come the messages for setting up voice: under another's name, too big, too many, to nobody, and before joining.
 import { BREAKER_REACH, distance, Maze, yawTo } from './lib/maze.mjs';
@@ -53,14 +53,14 @@ const say = (text) => console.log(`[${((performance.now() - started) / 1000).toF
 // ---- connections ----
 
 class Client {
-  constructor(name, token = newToken()) {
+  constructor(name, token = newToken(), browser = newToken()) {
     Object.assign(this, {
-      name, token, id: null, snap: null, maps: new MapReader(), maze: null, closed: null, events: [], seq: 0, rejected: null, roster: null, signals: [],
+      name, token, browser, id: null, snap: null, maps: new MapReader(), maze: null, closed: null, events: [], seq: 0, rejected: null, roster: null, signals: [],
       onSnapshot: () => {}, onMaze: () => {},
     });
     this.ws = new WebSocket(`ws://${HOST}/ws`);
     this.ws.binaryType = 'arraybuffer';
-    this.ws.onopen = () => this.send(encodeHello(name, token));
+    this.ws.onopen = () => this.send(encodeHello(name, token, browser));
     this.ws.onerror = () => {};
     this.ws.onclose = (e) => { this.closed = e.code; };
     this.ws.onmessage = (e) => this.receive(new DataView(e.data));
@@ -110,8 +110,8 @@ async function until(what, test, ms = 10000) {
   }
 }
 
-async function join(name, token) {
-  const c = new Client(name, token);
+async function join(name, token, browser) {
+  const c = new Client(name, token, browser);
   await until(`${name} to join`, () => (c.id !== null && c.snap !== null && c.maze !== null) || c.rejected !== null || c.closed !== null);
   if (c.rejected === 1) refuseIfFull(HOST, FORCE);
   if (c.id === null) throw new Error(`${name} could not join (reject ${c.rejected}, close ${c.closed})`);
@@ -290,7 +290,7 @@ function wallHits(list) {
   return hits;
 }
 
-const LETTERS = 'abcijkldrstuvfghmnopq';
+const LETTERS = 'abcijkldrstuvwfghmnopq';
 const verdicts = new Map();
 function verdict(letter, ok, text) {
   // What went wrong once is not made good by a later round.
@@ -524,17 +524,25 @@ async function beCaught() {
 
 /** Whoever comes into a round that is on is alive in it, but not whoever has had their life in it. */
 async function comeBack() {
-  const { token } = cheater;
+  const { token, browser } = cheater;
   const seen = () => observer.snap.players.find((p) => p.id === cheater.id)?.flags ?? 0;
-  cheater = await join('cheater', token);
+  cheater = await join('cheater', token, browser);
   await sleep(300);
   const atOnce = seen() & PF_ALIVE;
+  // The same link in another tab: a session nobody has heard of.
+  const tab = await join('another tab', newToken(), browser);
+  await sleep(300);
+  if (observer.snap.phase === ROUND && !observer.snap.players.some((p) => p.flags & PF_ESCAPED)) {
+    const alive = (observer.snap.players.find((p) => p.id === tab.id)?.flags ?? 0) & PF_ALIVE;
+    verdict('w', !alive, `coming back once caught, in a new tab of the same browser: ${alive ? 'ALIVE' : 'only watching'}`);
+  }
+  tab.close();
   cheater.close();
   await sleep(10500);
   const events = observer.events.length;
   // Wherever the server puts them now is not where they went.
   stretches.push([]);
-  cheater = await join('someone new', token);
+  cheater = await join('someone new', token, browser);
   stretches.push([]);
   await sleep(300);
   if (observer.snap.phase !== ROUND) return say('(v) the round was over before it could be tried');
@@ -600,7 +608,7 @@ async function bothJoin() {
   observer = await join('observer', observer?.token);
   const strangers = decodeRoster(observer.roster).some((p) => p.id !== observer.id && p.name !== 'cheater');
   if (!cheater || strangers) refuseIfOccupied(observer.roster, observer.id, HOST, FORCE);
-  cheater = await join('cheater', cheater?.token);
+  cheater = await join('cheater', cheater?.token, cheater?.browser);
   observer.onSnapshot = record;
   observer.onMaze = () => stretches.push([]);
   // A round just left behind ends by itself.
@@ -631,13 +639,13 @@ async function main() {
       if (spot) await throughWall(spot);
       if (!verdicts.has('k')) await releaseAttack();
       if (!verdicts.has('l')) await exitAttack();
-      if (['d', 'r', 's', 't', 'u', 'v'].some((letter) => !verdicts.has(letter))) await beCaught();
+      if (['d', 'r', 's', 't', 'u', 'v', 'w'].some((letter) => !verdicts.has(letter))) await beCaught();
     } catch (e) {
       if (!(e instanceof Caught)) throw e;
       still();
     }
-    if (!verdicts.has('v') && caught() && observer.snap.phase === ROUND) await comeBack();
-    const open = ['j', 'k', 'l', 'd', 'r', 's', 't', 'u', 'v'].filter((letter) => !verdicts.has(letter));
+    if ((!verdicts.has('v') || !verdicts.has('w')) && caught() && observer.snap.phase === ROUND) await comeBack();
+    const open = ['j', 'k', 'l', 'd', 'r', 's', 't', 'u', 'v', 'w'].filter((letter) => !verdicts.has(letter));
     if (!open.length || round === ROUNDS) break;
     say(`still to be tried: ${open.map((letter) => `(${letter})`).join(' ')}; on to another maze`);
     observer.close();

@@ -96,10 +96,15 @@ interface Plan {
   wild: boolean
   /** The tick of the round to go on from, once its gate has opened. */
   from?: number
+  /**
+   * The last of the players comes in 300 ticks into the round. Whoever is held first goes on over a new connection, and
+   * whoever is held next loses theirs, and comes back 20 ticks later.
+   */
+  late?: boolean
 }
 
 /** A whole game: joining, the countdown, the round, the results and `AFTER` ticks of the lobby after them. */
-function record(seed: bigint, { players, wild, from }: Plan): Uint8Array {
+function record(seed: bigint, { players, wild, from, late = false }: Plan): Uint8Array {
   const r = new Recorder(seed)
   const w = r.world
   const rng = { v: seed ^ 0x5eedn }
@@ -107,13 +112,35 @@ function record(seed: bigint, { players, wild, from }: Plan): Uint8Array {
   const bots = bots_new(players)
   const hello = (token: number): Uint8Array => world_test_hello(SESSION_VERSION, token, `p${token}`)
   let conns = players
-  bots.forEach((b, i) => {
-    r.open(b.conn)
-    r.send(b.conn, hello(i + 1))
-  })
+  const join = (i: number): void => {
+    const { conn } = at(bots, i)
+    r.open(conn)
+    r.send(conn, hello(i + 1))
+  }
+  for (let i = 0; i < players - (late ? 1 : 0); i++) join(i)
+  let holds = 0
+  let seized = false
   r.send(1, Uint8Array.of(4))
   let over = false
   for (let after = 0; after < AFTER;) {
+    if (late && w.round.phase === 'Round' && w.round.phase_ticks === 300) join(players - 1)
+    const victim = w.players.find((p) => p.held !== null && p.held.left === 90)
+    if (late && victim !== undefined && !seized) {
+      holds += 1
+      const i = bots.findIndex((b) => b.conn === victim.conn)
+      const b = at(bots, i)
+      if (holds === 2) {
+        r.close(b.conn)
+        for (let n = 0; n < 20; n++) r.step()
+      }
+      if (holds <= 2) {
+        conns += 1
+        b.conn = conns
+        b.seq = 0
+        join(i)
+      }
+    }
+    seized = victim !== undefined
     bots.forEach((b, i) => {
       const p = world_player_on(w, b.conn)
       if (p === null || at(w.players, p).outcome !== 'Inside') return
@@ -151,6 +178,10 @@ const GAMES: readonly { name: string; plan: Plan; wanted: (g: Replayed) => boole
   {
     name: 'four-lights-fail', plan: { players: 4, wild: false, from: 7000 },
     wanted: (g) => has(g, 'Caught', 'Escaped') && g.most_light_stage > 0 && g.freed > 0,
+  },
+  {
+    name: 'late-and-dropped', plan: { players: 3, wild: false, late: true },
+    wanted: (g) => has(g, 'Caught', 'Escaped') && g.joined === 1 && g.taken_over > 0 && g.dropped > 0 && g.freed > 0,
   },
 ]
 

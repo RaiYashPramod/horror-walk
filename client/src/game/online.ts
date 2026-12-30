@@ -5,7 +5,8 @@ import { onSideTap } from '../input/sideTap'
 import { DesktopInput } from '../input/desktop'
 import type { InputSource } from '../input/source'
 import { TouchInput } from '../input/touch'
-import { ENTITY_HOLDING, ESCAPES, PF_ALIVE, PF_CROUCHED, PF_FLASHLIGHT, PF_HELD, pitchToRad, yawToRad, type EntitySnap, type PlayerSnap } from '../net/codec'
+import { ENTITY_HOLDING, ESCAPES, PF_ALIVE, PF_CROUCHED, PF_FLASHLIGHT, PF_HELD, STRUGGLE_TICKS, pitchToRad, yawToRad, type EntitySnap, type PlayerSnap } from '../net/codec'
+import { TICK_MS } from '../net/clock'
 import { GameSocket } from '../net/socket'
 import type { View } from '../net/snapshots'
 import { Actors } from '../render/actors'
@@ -25,7 +26,7 @@ import { CatchScene } from './catchDriver'
 import { Cutscene, wordsShown, type CameraPose } from './cutscene'
 import { direct, exitRaised, isFinal, OPENING, retryDue, screenFor, shutterRaised } from './director'
 import { PlayerHud } from './playerHud'
-import { defaultName, forgetName, rememberedName, rememberName, serverUrl, sessionToken } from './identity'
+import { browserId, defaultName, forgetName, rememberedName, rememberName, serverUrl, sessionToken } from './identity'
 import { cleanName } from './names'
 import { easeEye, yawToward } from './offline'
 import { iceUrl } from '../voice/ice'
@@ -95,6 +96,7 @@ export async function startOnline(opts: {
     url: serverUrl(location),
     makeWs: (url) => new WebSocket(url),
     token: sessionToken(),
+    browser: browserId(),
     get name() {
       return name
     },
@@ -157,6 +159,9 @@ export async function startOnline(opts: {
   /** Whether it is the player, who then hammers instead of walking. */
   let struggling = false
   let shovedAt = -Infinity
+  /** The time they have left, 0..1, as the server last told it, and when that was. */
+  let toldLeft = 0
+  let toldAt = 0
   /** The player has come into a round that is on, and has not been told so yet. */
   let late = false
   /** Whether the hand button is there. */
@@ -504,7 +509,10 @@ export async function startOnline(opts: {
       hud.hud.roundStarted(now + NOTICE_MS)
     }
     const mine = struggling ? state.self() : null
-    hud.setStruggle(mine && { progress: mine.struggle, left: mine.struggleLeft })
+    if (mine && mine.struggleLeft !== toldLeft) [toldLeft, toldAt] = [mine.struggleLeft, now]
+    // It runs on where the snapshots do not.
+    const left = Math.max(toldLeft - (now - toldAt) / (STRUGGLE_TICKS * TICK_MS), 0)
+    hud.setStruggle(mine && { progress: mine.struggle, left })
     shows.me.pos = cam
     shows.me.yaw = cam.yaw
     for (let i = 0; i < state.breakers.length; i++) shows.breakers[i]!.thrown = state.breakers[i]!.thrown

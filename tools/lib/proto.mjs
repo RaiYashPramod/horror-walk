@@ -23,9 +23,10 @@ export const BTN_SPRINT = 1, BTN_CROUCH = 2, BTN_INTERACT = 4, BTN_FLASH = 8, BT
 
 export const newToken = () => crypto.getRandomValues(new Uint8Array(16));
 
-export function encodeHello(name, token) {
+/** `browser` is another 16 bytes, the same for every tab of one. */
+export function encodeHello(name, token, browser = newToken()) {
   const text = new TextEncoder().encode(name);
-  return new Uint8Array([HELLO, VERSION, ...token, text.length, ...text]);
+  return new Uint8Array([HELLO, VERSION, ...token, ...browser, text.length, ...text]);
 }
 
 export function encodeInput({ seq, viewTick = 0, mx = 0, mz = 0, yaw = 0, pitch = 0, buttons = 0 }) {

@@ -24,6 +24,10 @@ export interface Replayed {
   /** The most often that anybody was grabbed, and how often somebody tore loose. */
   most_grabs: number
   freed: number
+  /** How many came into the round that was on, and how often somebody held changed or lost their connection. */
+  joined: number
+  taken_over: number
+  dropped: number
   phases: Set<Phase>
   outcomes: Set<Outcome>
 }
@@ -50,7 +54,7 @@ export function replay(recording: Uint8Array): Replayed {
   const seed = u64()
   const w = World.new(seed, u64())
   const seen: Replayed = {
-    ticks: 0, messages: 0, bytes: 0, most_thrown: 0, most_light_stage: 0, most_grabs: 0, freed: 0,
+    ticks: 0, messages: 0, bytes: 0, most_thrown: 0, most_light_stage: 0, most_grabs: 0, freed: 0, joined: 0, taken_over: 0, dropped: 0,
     phases: new Set(), outcomes: new Set(),
   }
   let out: Outbound[] = []
@@ -88,12 +92,19 @@ export function replay(recording: Uint8Array): Replayed {
     if (kind === OPEN) {
       w.on_open(u32())
     } else if (kind === CLOSE) {
-      w.on_close(u32())
+      const conn = u32()
+      if (w.players.some((p) => p.conn === conn && p.held !== null)) seen.dropped += 1
+      w.on_close(conn)
     } else if (kind === MESSAGE) {
       const conn = u32()
       const now = u64()
       out = []
+      const inside = w.players.filter((p) => p.outcome === 'Inside').length
+      const held = w.players.find((p) => p.held !== null && p.conn !== null)
+      const was = held?.conn
       w.on_message(conn, block(), now, out)
+      if (w.players.filter((p) => p.outcome === 'Inside').length > inside) seen.joined += 1
+      if (held !== undefined && held.conn !== was) seen.taken_over += 1
     } else if (kind === STEP) {
       out = []
       const held = w.players.filter((p) => p.held !== null)

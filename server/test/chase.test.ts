@@ -1,7 +1,7 @@
 // Whether a chase can be got away from: a player moved by their own inputs, and the entity after them, tick by tick.
 import { expect, test } from 'vitest'
 import { BTN_CROUCH, BTN_SPRINT } from '../src/codec.ts'
-import { ENTITY_CHARGE_TICKS, entity_step, entity_yaw, type Seen } from '../src/entity.ts'
+import { ENTITY_CHARGE_TICKS, ENTITY_WINDED_TICKS, entity_step, entity_yaw, type Seen } from '../src/entity.ts'
 import { cell_of, circle_blocked, dist, is_cover, line_clear, type MallMap, type Vec2 } from '../src/map.ts'
 import { generate_maze } from '../src/maze.ts'
 import { maze_cells_from } from '../src/maze_check.ts'
@@ -10,8 +10,10 @@ import { at, f } from '../src/num.ts'
 import { find_path, path_centre, path_index } from '../src/path.ts'
 import { noise_of } from '../src/senses.ts'
 import { entity_test_at } from './entity_helpers.ts'
+import { bot_input, bots_new } from './bots.ts'
 import { fresh, pad } from './helpers.ts'
-import { world_test_map, world_test_mid } from './world_helpers.ts'
+import { world_test_join, world_test_map, world_test_mid, world_test_send } from './world_helpers.ts'
+import { World } from '../src/world.ts'
 
 const DOORS = { gate: true, exit: false }
 /** How far from the player it is when it sees them, in metres. */
@@ -122,4 +124,41 @@ test('chase: on a straight open floor with nothing left to run on, they do not',
   }
   // Rested, they outrun that charge even there.
   expect(run(LEAD, 1).outlasted).toBe(true)
+})
+
+test('chase: in 300 rounds no charge begins before the entity has its breath back from the last', { timeout: 300_000 }, () => {
+  let charges = 0
+  let after_less = 0
+  for (let seed = 1n; seed <= 300n; seed++) {
+    const w = World.new(seed, 0n)
+    const bot = at(bots_new(1), 0)
+    world_test_join(w, 1, 1)
+    world_test_send(w, 1, [4])
+    let was = 0
+    let began = 0
+    let ended: number | null = null
+    for (let t = 0; t < 3000 && w.round.phase !== 'Results'; t++) {
+      const p = at(w.players, 0)
+      // Back and forth between the same places, so that it loses them and finds them again. Nobody is ever out.
+      p.grabs = 0
+      const goal = at(w.map.wander, (bot.leg * 5) % w.map.wander.length)
+      if (dist(p.st.pos, goal) < 0.8 || t % 200 === 199) bot.leg += 1
+      if (p.outcome === 'Inside') world_test_send(w, 1, bot_input(w, bot, 0, goal, t % 400 < 200))
+      w.step([])
+      const charge = w.ent?.charge ?? 0
+      if (charge > 0 && was === 0) {
+        charges += 1
+        began = t
+        if (ended !== null) expect(t - ended).toBeGreaterThanOrEqual(at(ENTITY_WINDED_TICKS, w.round.light_stage))
+      }
+      if (charge === 0 && was > 0) {
+        ended = t
+        if (t - began < ENTITY_CHARGE_TICKS) after_less += 1
+      }
+      was = charge
+    }
+  }
+  // Many of them, and many cut short: those are what it is about.
+  expect(charges).toBeGreaterThan(300)
+  expect(after_less).toBeGreaterThan(50)
 })

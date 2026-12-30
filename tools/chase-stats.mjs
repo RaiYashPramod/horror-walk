@@ -41,7 +41,7 @@ function start(seed) {
   for (const version of [3, 2]) {
     const w = World.new(BigInt(seed), 0n)
     w.on_open(1)
-    w.on_message(1, new Uint8Array([1, version, ...new Uint8Array(16).fill(7), 1, 0x61]), 0n, [])
+    w.on_message(1, new Uint8Array([1, version, ...new Uint8Array(version === 3 ? 32 : 16).fill(7), 1, 0x61]), 0n, [])
     if (w.players.length === 0) continue
     w.on_message(1, new Uint8Array([4]), 0n, [])
     while (w.round.phase !== 'Round') w.step([])

@@ -82,6 +82,28 @@ describe('TouchInput while held', () => {
     expect(axes()).toEqual(idle)
   })
 
+  it('takes them from somebody who has yet to enter, and even from a phone held upright, and they do not enter by it', () => {
+    input.dispose()
+    input = new TouchInput(root)
+    const active = vi.fn()
+    input.onActiveChange(active)
+    resize(400, 800)
+    expect(rotatePrompt()).not.toBeNull()
+    input.setStruggling(true)
+    expect(rotatePrompt()).toBeNull()
+    for (let id = 1; id <= 2; id++) {
+      down(id, 200, 400)
+      up(id, 200, 400)
+    }
+    expect(presses()).toEqual([1, 0, 1, 0, 0, 0])
+    expect([input.active, active.mock.calls.length]).toEqual([false, 0])
+    input.setStruggling(false)
+    expect(rotatePrompt()).not.toBeNull()
+    resize(W, H)
+    enter()
+    expect(input.active).toBe(true)
+  })
+
   it('puts every button away, lets go of the stick and has them standing', () => {
     tap('crouch')
     expect(axes().buttons).toBe(BTN_CROUCH)

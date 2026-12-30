@@ -109,7 +109,7 @@ One Docker container, ready for Railway or Fly.io: [docs/deploy.md](docs/deploy.
 A playable prototype.
 
 - One lobby of up to four players per server, kept in memory. Whoever comes while a round is on is in it at once, unless
-  somebody is out already. No accounts, no private rooms.
+  somebody is out already or they have been caught in it. A private window or another browser gets round the latter. No accounts, no private rooms.
 - **Not hardened for open public hosting.** The ghost's position is sent to every client, so a modified client can see
   it. Share the address with people you know.
 - No reviving or power-ups yet.

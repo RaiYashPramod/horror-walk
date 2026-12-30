@@ -66,11 +66,13 @@ export const world_test_on = (m: MallMap): World => new World(m, 7n, 0n)
 
 export const world_test_new = (): World => world_test_on(world_test_hall())
 
-export function world_test_hello(ver: number, token: number, name: string): Uint8Array {
+/** `browser` is sixteen times that byte, as `token` is: every token has a browser of its own unless told otherwise. */
+export function world_test_hello(ver: number, token: number, name: string, browser = token): Uint8Array {
   const b = new Bytes()
   b.push_byte(1)
   b.push_byte(ver)
   for (let i = 0; i < 16; i++) b.push_byte(token)
+  for (let i = 0; i < 16; i++) b.push_byte(browser)
   b.push_byte(str_len(name))
   b.push_str(name)
   return b.view_of()
@@ -225,14 +227,14 @@ export function world_test_send(w: World, conn: number, payload: ArrayLike<numbe
 }
 
 /** Opens `conn` and says Hello with a token of sixteen `token` bytes. */
-export function world_test_knock(w: World, conn: number, token: number): Outbound[] {
+export function world_test_knock(w: World, conn: number, token: number, browser = token): Outbound[] {
   w.on_open(conn)
-  return world_test_send(w, conn, world_test_hello(SESSION_VERSION, token, `p${token}`))
+  return world_test_send(w, conn, world_test_hello(SESSION_VERSION, token, `p${token}`, browser))
 }
 
 /** As `world_test_knock`, checking that it is let in; returns the player id. */
-export function world_test_join(w: World, conn: number, token: number): number {
-  const out = world_test_knock(w, conn, token)
+export function world_test_join(w: World, conn: number, token: number, browser = token): number {
+  const out = world_test_knock(w, conn, token, browser)
   const kinds = world_test_kinds(out, conn)
   // Into a round that is on, everybody is told.
   check(kinds === 'WRM' || kinds === 'WRME', `a hello was answered with ${kinds}`)
@@ -272,11 +274,12 @@ export function world_test_open(w: World): Outbound[] {
 
 const gate_is_open = (w: World): boolean => w.round.phase === 'Round'
 
-/** A round just opened with `n` players, player i on connection i + 1 with token i + 1. */
+/** A round just opened with `n` players, player i on connection i + 1 with token i + 1, who are all there to play. */
 export function world_test_round(n: number): World {
   const w = world_test_new()
   for (let i = 0; i < n; i++) check(world_test_join(w, i + 1, i + 1) === i)
   world_test_open(w)
+  for (const p of w.players) Object.assign(p, { arrived: true, arriving: 0 })
   return w
 }
 

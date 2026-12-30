@@ -44,10 +44,11 @@ const example = (key: string): Uint8Array => {
 }
 
 const token = Uint8Array.from({ length: 16 }, (_, i) => i)
+const browser = Uint8Array.from({ length: 16 }, (_, i) => 0xf0 + i)
 const inp: Input = { seq: 42, viewTick: 16, mx: 127, mz: -127, yaw: 16384, pitch: -4096, buttons: 1 | 4 }
 
 const clientCases: Record<string, ClientMsg> = {
-  Hello: { t: 'hello', token, name: 'bob' },
+  Hello: { t: 'hello', token, browser, name: 'bob' },
   Input: { t: 'input', inp },
   Ping: { t: 'ping', nonce: 7, clientMs: 1000 },
   Start: { t: 'start' },
@@ -311,9 +312,9 @@ describe('value conversions', () => {
 
 describe('encodeClient', () => {
   const nameOf = (name: string) => {
-    const b = encodeClient({ t: 'hello', token, name })
-    expect(b.length).toBe(19 + b[18])
-    return { len: b[18], text: new TextDecoder('utf-8', { fatal: true }).decode(b.subarray(19)) }
+    const b = encodeClient({ t: 'hello', token, browser, name })
+    expect(b.length).toBe(35 + b[34])
+    return { len: b[34], text: new TextDecoder('utf-8', { fatal: true }).decode(b.subarray(35)) }
   }
 
   it('counts name length in bytes', () => {

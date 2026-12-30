@@ -3,7 +3,7 @@
 // methods of `World` in all but place.
 import { Bytes } from './bytes.ts'
 import {
-  C_HELLO, decode_client, encode_map_data, encode_pong, encode_reject, encode_signal, encode_welcome, type GameEvent,
+  C_HELLO, PROTOCOL_VERSION, decode_client, encode_map_data, encode_pong, encode_reject, encode_signal, encode_welcome, type ClientMsg, type GameEvent,
   type Input,
 } from './codec.ts'
 import { dist, type Vec2 } from './map.ts'
@@ -12,12 +12,12 @@ import { RADIUS, type PlayerState } from './move.ts'
 import { at, f } from './num.ts'
 import { phase_wire, request_start } from './round.ts'
 import {
-  WORLD_ALLOWANCE, WORLD_FLICKER, same_token, world_admits, world_blocks_for, world_broadcast, world_change_maze, world_clear_inputs,
+  WORLD_ALLOWANCE, WORLD_ARRIVING_TICKS, WORLD_FLICKER, same_token, world_admits, world_blocks_for, world_broadcast, world_change_maze, world_clear_inputs,
   world_derive, world_discard_oldest, world_index, world_line_up, world_lobby_count, world_roster, world_send,
   world_send_events, world_spawn_point, type Outbound, type Player, type World,
 } from './world.ts'
 
-export const SESSION_VERSION = 3
+export const SESSION_VERSION = PROTOCOL_VERSION
 const SESSION_TICK_HZ = 30
 const SESSION_SNAP_HZ = 15
 export const SESSION_MAX_PLAYERS = 4
@@ -35,8 +35,6 @@ export const SIGNAL_BURST_BYTES = 131_072
 const SIGNAL_REFILL_BYTES = 512
 /** The most characters of a name. The protocol has room for no more than as many bytes. */
 const SESSION_NAME = 16
-/** Ticks in which nothing grabs somebody who comes into a round that is on. */
-export const SESSION_LATE_IMMUNE = 90
 /** No spawn point with a player this close (metres) is free. */
 const SESSION_ELBOW_ROOM = f(2 * RADIUS)
 
@@ -90,7 +88,7 @@ export function session_on_message(
     return
   }
   if (msg.kind === 'Hello') {
-    world_hello(w, conn, msg.ver, msg.token, msg.name, out)
+    world_hello(w, conn, msg, out)
     return
   }
   const i = world_player_on(w, conn)
@@ -188,7 +186,7 @@ function world_start(w: World, out: Outbound[]): void {
  * token gets a new player. One connection never has two players, nor one player two connections.
  */
 function world_hello(
-  w: World, conn: number, ver: number, token: Uint8Array, name: string, out: Outbound[],
+  w: World, conn: number, { ver, token, browser, name }: Extract<ClientMsg, { kind: 'Hello' }>, out: Outbound[],
 ): void {
   if (ver !== SESSION_VERSION) {
     world_reject(w, conn, SESSION_BAD_VERSION, out)
@@ -218,7 +216,7 @@ function world_hello(
       return
     }
     id = free
-    world_join(w, conn, id, token, session_name(name, id))
+    world_join(w, conn, id, token, browser, session_name(name, id))
   }
   world_greet(w, conn, id, out)
   // After the greeting, so that they know who that is, and the newcomer which maze.
@@ -289,19 +287,19 @@ function world_free_id(w: World): number | null {
  * Whoever arrives while the round is on is in it, on a spawn of the lobby room, if `world_admits` them. Else they watch
  * until the next lobby.
  */
-function world_join(w: World, conn: number, id: number, token: Uint8Array, name: string): void {
+function world_join(w: World, conn: number, id: number, token: Uint8Array, browser: Uint8Array, name: string): void {
   const late = w.round.phase === 'Round' || w.round.phase === 'Results'
-  const inside = world_admits(w, token)
+  const inside = world_admits(w, token, browser)
   const st: PlayerState = {
     pos: world_free_spawn(w, id), yaw: 0, pitch: 0, stamina: 1,
     winded: false, crouched: false, sprinting: false, flashlight: false,
   }
   w.players.push({
-    id, conn, token, name, st,
+    id, conn, token, browser, name, st,
     outcome: inside ? 'Inside' : late ? 'Spectating' : 'InLobby',
     seconds_left: 0, hold: 0, silent: 0, queue: [], accepted_seq: 0, last_seq: 0, last_view: w.tick, gone_ticks: 0,
     interact_held: false, press_owed: false, struggle_down: false, grabs: 0, held: null,
-    immune: inside ? SESSION_LATE_IMMUNE : 0, allowance: WORLD_ALLOWANCE,
+    immune: 0, arrived: false, arriving: inside ? WORLD_ARRIVING_TICKS : 0, allowance: WORLD_ALLOWANCE,
     signal_messages: SIGNAL_BURST, signal_bytes: SIGNAL_BURST_BYTES, signal_tick: w.tick,
   })
 }

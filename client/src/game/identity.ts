@@ -1,6 +1,7 @@
 /** Who the player is to the server, and where the server is. Storage may be blocked, and then nothing is remembered. */
 const NAME_KEY = 'mall-name'
 const TOKEN_KEY = 'mall-token'
+const BROWSER_KEY = 'mall-browser'
 const TOKEN_BYTES = 16
 
 /** For whoever does not type one: told apart, mostly, by three digits. */
@@ -36,14 +37,20 @@ export const rememberedName = (): string | null => read(() => localStorage, NAME
 export const rememberName = (name: string): void => write(() => localStorage, NAME_KEY, name)
 export const forgetName = (): void => remove(() => localStorage, NAME_KEY)
 
-/** The same for as long as the tab lives, so that a reload resumes the same player. */
-export function sessionToken(): Uint8Array {
-  const kept = read(() => sessionStorage, TOKEN_KEY)
-  if (kept && /^[0-9a-f]{32}$/.test(kept)) return Uint8Array.from(kept.match(/../g)!, (h) => parseInt(h, 16))
-  const token = crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))
-  write(() => sessionStorage, TOKEN_KEY, Array.from(token, (b) => b.toString(16).padStart(2, '0')).join(''))
-  return token
+/** Random bytes, the same ones for as long as `store` keeps them. */
+function kept(store: () => Storage, key: string): Uint8Array {
+  const had = read(store, key)
+  if (had && /^[0-9a-f]{32}$/.test(had)) return Uint8Array.from(had.match(/../g)!, (h) => parseInt(h, 16))
+  const bytes = crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))
+  write(store, key, Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''))
+  return bytes
 }
+
+/** The same for as long as the tab lives, so that a reload resumes the same player. */
+export const sessionToken = (): Uint8Array => kept(() => sessionStorage, TOKEN_KEY)
+
+/** The same in every tab, so that a new one is no new life in a round. Only the server ever sees it. */
+export const browserId = (): Uint8Array => kept(() => localStorage, BROWSER_KEY)
 
 function isLocal(url: string): boolean {
   try {

@@ -13,7 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function hello(tokenByte, name) {
   const text = new TextEncoder().encode(name);
-  return new Uint8Array([1, VERSION, ...new Uint8Array(16).fill(tokenByte), text.length, ...text]);
+  return new Uint8Array([1, VERSION, ...new Uint8Array(32).fill(tokenByte), text.length, ...text]);
 }
 
 function input(seq, viewTick, mz) {

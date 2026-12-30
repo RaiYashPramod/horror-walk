@@ -10,6 +10,7 @@ export const BTN_INTERACT = 4
 export const BTN_FLASH = 8
 export const BTN_STRUGGLE = 16
 
+export const PROTOCOL_VERSION = 3
 const MAX_NAME = 16
 const MAX_AXIS = 127
 const MAX_PITCH = 16384
@@ -59,7 +60,8 @@ export interface Input {
 }
 
 export type ClientMsg =
-  | { kind: 'Hello'; ver: number; token: Uint8Array; name: string }
+  /** Of another version only `ver` is read, and the rest is empty. `browser` is the same for every tab of one. */
+  | { kind: 'Hello'; ver: number; token: Uint8Array; browser: Uint8Array; name: string }
   | { kind: 'Input'; inp: Input }
   | { kind: 'Ping'; nonce: number; client_ms: number }
   | { kind: 'Start' }
@@ -173,17 +175,22 @@ export function stamina_to_u8(s: number): number {
 function read_hello(r: Reader): ClientMsg | null {
   const ver = r.u8()
   if (ver === null) return null
-  const raw = r.take(16)
+  if (ver !== PROTOCOL_VERSION) {
+    r.take(r.remaining())
+    return { kind: 'Hello', ver, token: new Uint8Array(), browser: new Uint8Array(), name: '' }
+  }
+  const raw = r.take(32)
   if (raw === null) return null
-  // A copy: `raw` is a view of the socket's buffer.
-  const token = Uint8Array.from(raw)
+  // Copies: `raw` is a view of the socket's buffer.
+  const token = Uint8Array.from(raw.subarray(0, 16))
+  const browser = Uint8Array.from(raw.subarray(16))
   const len = r.u8()
   if (len === null || len > MAX_NAME) return null
   const bytes = r.take(len)
   if (bytes === null) return null
   const name = to_str(bytes)
   if (name === null) return null
-  return { kind: 'Hello', ver, token, name }
+  return { kind: 'Hello', ver, token, browser, name }
 }
 
 /** Out-of-range axes and pitch are clamped rather than rejected. */

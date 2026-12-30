@@ -21,6 +21,7 @@ played by the same rules.
 | `solo-caught` | 40 | One player, with lost and doubled inputs, reconnects and old views, is grabbed three times, tears loose twice and is caught. |
 | `solo-out-of-time` | 1 | The same from tick 14000 of the round, whose time is up at 14400. |
 | `four-lights-fail` | 148 | Four players from tick 7000 of the round; the lights fail at 7200. Three struggles are won; some get out and some do not. |
+| `late-and-dropped` | 3 | Two players, and a third who joins 300 ticks into the round. One goes on struggling over a new connection; another loses theirs while held, is caught for it and comes back. |
 
 ## Layout
 

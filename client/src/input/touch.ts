@@ -158,6 +158,7 @@ export class TouchInput implements InputSource {
     this.struggling = on
     this.mash.clear()
     this.ui.controls.classList.toggle('struggling', on)
+    this.askToTurn()
     if (!on) return
     this.releaseAll()
     this.setMap(false)
@@ -182,8 +183,8 @@ export class TouchInput implements InputSource {
 
   sample(seq: number, viewTick = 0): Input {
     let buttons = this.flashlight ? BTN_FLASH : 0
-    if (this.portrait) return this.look.input(seq, viewTick, 0, 0, 0)
     if (this.struggling) return this.look.input(seq, viewTick, 0, 0, buttons | (this.mash.take() ? BTN_STRUGGLE : 0))
+    if (this.portrait) return this.look.input(seq, viewTick, 0, 0, 0)
     if (this.crouch) buttons |= BTN_CROUCH
     if (this.sprinting) buttons |= BTN_SPRINT
     if (this.interact.take()) buttons |= BTN_INTERACT
@@ -232,12 +233,13 @@ export class TouchInput implements InputSource {
 
   private down(e: PointerEvent): void {
     e.preventDefault()
-    if (this.portrait || this.paused || this.pointers.has(e.pointerId)) return
-    if (this.struggling && this.entered) {
+    // Whatever else a tap would mean, even the one that enters the game: there are four seconds.
+    if (this.struggling) {
       this.mash.press()
       for (const cb of this.struggleListeners) cb()
       return
     }
+    if (this.portrait || this.paused || this.pointers.has(e.pointerId)) return
     const role = this.entered ? this.roleAt(e) : 'enter'
     for (const p of this.pointers.values()) if (p.role === role) return
     const { clientX: x, clientY: y } = e
@@ -374,7 +376,12 @@ export class TouchInput implements InputSource {
     if (portrait === this.portrait) return
     this.portrait = portrait
     if (portrait) this.releaseAll()
-    setRotatePrompt(portrait, () => void this.turnScreen())
+    this.askToTurn()
+  }
+
+  /** Not while they are held: it would take the taps. */
+  private askToTurn(): void {
+    setRotatePrompt(this.portrait && !this.struggling, () => void this.turnScreen())
   }
 
   /** Turns the picture for a phone that does not turn it by itself. Only possible in fullscreen, and not on iPhones. */

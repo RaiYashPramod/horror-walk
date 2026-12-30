@@ -452,7 +452,7 @@ function receive(conn, m) {
     case 0x01: {
       if (m[1] !== VERSION) return conn.send(bytes(u8(0x87), u8(2)))
       const token = m.subarray(2, 18).toString('hex')
-      const name = m.subarray(19, 19 + m[18]).toString()
+      const name = m.subarray(35, 35 + m[34]).toString()
       let me = players.find((q) => q.token === token)
       if (!me) {
         const id = [0, 1, 2, 3].find((i) => !players.some((q) => q.id === i))

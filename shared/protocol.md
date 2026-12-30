@@ -4,7 +4,7 @@ The contract between the server and the browser client. The server codec is
 `server/src/codec.ts`; its tests assert the hex examples below.
 
 Version 3 differs from version 2 in the Snapshot: each Player is 14 bytes instead of 11 (`grabs`, `struggle` and
-`struggle_left` at its end) and has flag bit7, and Entity `state` has 6, 7 and 8. In the Input, `buttons` bit4 has a
+`struggle_left` at its end) and has flag bit7, and Entity `state` has 6, 7 and 8. The Hello has `browser` after `token`. In the Input, `buttons` bit4 has a
 meaning. Event has a new kind, 7 Joined. No other message changed, but a Hello during a round now makes a living player
 (see Coming in late).
 
@@ -26,7 +26,7 @@ meaning. Event has a new kind, 7 Joined. No other message changed, but a Hello d
 
 | Type | Name | Body |
 |---|---|---|
-| `0x01` | Hello | `ver u8 (=3)`, `token [u8;16]`, `name_len u8 (0..16)`, `name utf8` |
+| `0x01` | Hello | `ver u8 (=3)`, `token [u8;16]`, `browser [u8;16]`, `name_len u8 (0..16)`, `name utf8` |
 | `0x02` | Input | `seq u32`, `view_tick u32`, `mx i8`, `mz i8`, `yaw u16`, `pitch i16`, `buttons u8` |
 | `0x03` | Ping | `nonce u32`, `client_ms u32` |
 | `0x04` | Start | — |
@@ -38,14 +38,16 @@ client was rendering when it sampled this input. Interact has one use: throwing 
 Playing a round). Struggle has one use as well: tearing loose while held (see Being held).
 
 The server clamps rather than rejects an `mx`/`mz` of −128 (to −127) and a `pitch` outside
-±16384. A Hello with another `ver` (an older version included) still parses, so the server can answer
-Reject 2.
+±16384. A Hello with another `ver` is read no further than that byte, whatever follows, so that the
+server can answer Reject 2.
 
 ## Sessions and close codes
 
 - The first message on a connection must be Hello. The `token` identifies the player: the client
   keeps it and sends it again to reconnect. A repeated Hello with the same token on a connection
   that is already in is ignored.
+- `browser` is another 16 random bytes, the same for every tab of one browser. It only serves to tell whether somebody has
+  had their life in a round (see Coming in late), and no other client is told it.
 - **Greeting**: an accepted Hello is answered with Welcome, then Roster, then the MapData parts.
   A reconnect or takeover gets all three again.
 - **Takeover**: a Hello with the token of a player who is attached to another connection moves the
@@ -185,11 +187,17 @@ The server decides all of this; a client needs it to show the right thing.
   Start and the next lobby, and nor does `needed`: a player who joins or reconnects after Start plays
   on what was chosen.
 - **Coming in late**: a Hello with a new token during the Round phase, if there is a place, puts a living player on a free
-  spawn of the lobby room, with full stamina, no `grabs`, and 90 ticks in which nothing grabs them. They get the same
+  spawn of the lobby room, with full stamina and no `grabs`. They get the same
   greeting as anybody, and Joined follows it. The maze and `needed` stay as they are.
   - Once anybody has escaped, and during the Results, a newcomer watches until the next lobby (Spectating), as does
     everybody who comes back under a token that has been in this round and lost its place: caught or not, one token has
     one life in a round. Within the reconnect window it resumes the player as they are, caught ones as caught.
+  - The same goes for a new token whose `browser` is that of a player who has been caught in this round, who is
+    disconnected in it, or who has lost their place in it. A browser whose players are all alive and connected may have
+    another. Whoever clears the browser's storage, or takes another browser or a private window, is new to the server.
+- **Arriving**: until an Input of theirs has a `mx` or `mz` other than 0 or a button down, for the first time since they
+  joined, nothing grabs a player, for 600 ticks of the round at most. If they begin within that time, nothing grabs them for
+  another 90. While somebody else is in sight the entity goes for those.
 - **Lobby and Countdown**: the gate is shut, which keeps players in the lobby room. The countdown
   lasts 5 s (150 ticks); then the gate opens and the entity appears.
 - **Throwing a breaker**: hold interact for 60 ticks, within 1.5 m of the centre of the breaker's `B`
@@ -211,7 +219,8 @@ The server decides all of this; a client needs it to show the right thing.
 - **The chase**: on seeing a player the entity charges (state Hunt) at 4.6 m/s for 120 ticks. Then it is out of breath
   (Winded), at 2 m/s for 150 ticks, or 120 in light stage 1 and 90 in stage 2, and still comes after them. With its
   breath back it charges again as soon as it sees them. If it has not seen them for 60 ticks, it searches around where it
-  last did for 240.
+  last did for 240. A charge that ends early, because the prey is lost or grabbed, leaves it as winded as a whole one:
+  it gets its breath back whatever it does, and until then goes after whomever it sees at 2 m/s.
 - **Hiding**: whoever crouches in a cover cell is not seen, unless the entity is within 1.5 m with no wall in between.
 - **Being held**: when the entity has a player within reach for 9 ticks it takes hold of them. That does not catch them yet:
   - The player (flag bit7) and the entity (state Holding) stay where they are. Of the player's Inputs only `yaw`,
@@ -344,9 +353,9 @@ have at most 6 rooms of 12 × 12.
 
 Hex bytes in wire order; spaces separate fields.
 
-**Hello** — version 3, token `00..0f`, name `bob`:
+**Hello** — version 3, token `00..0f`, browser `f0..ff`, name `bob`:
 
-    01 03 000102030405060708090a0b0c0d0e0f 03 626f62
+    01 03 000102030405060708090a0b0c0d0e0f f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff 03 626f62
 
 **Input** — seq 42, view_tick 16, mx 127, mz −127, yaw 16384, pitch −4096, sprint + interact:
 

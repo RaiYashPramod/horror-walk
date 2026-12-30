@@ -28,6 +28,8 @@ export interface SocketOptions {
   makeWs: (url: string) => WsLike
   /** 16 bytes; the same token after a reconnect resumes the same player. */
   token: Uint8Array
+  /** 16 bytes, the same for every tab of this browser. */
+  browser: Uint8Array
   /** Read anew for every connection. */
   readonly name: string
   /** Monotonic milliseconds, such as `performance.now()`; never wall-clock time. */
@@ -106,7 +108,7 @@ export class GameSocket {
     // Every handler first checks that its connection is still the current one.
     ws.onopen = () => {
       if (ws !== this.ws) return
-      this.write(ws, { t: 'hello', token: this.opts.token, name: this.opts.name })
+      this.write(ws, { t: 'hello', token: this.opts.token, browser: this.opts.browser, name: this.opts.name })
       this.lastHeard = this.opts.now()
       this.watch(ws)
       this.setStatus('open', null)

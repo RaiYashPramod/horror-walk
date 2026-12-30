@@ -6,7 +6,7 @@ import {
 import { maze_pick, maze_rand, type Rng } from './maze.ts'
 import { maze_cells_from, maze_room_cells } from './maze_check.ts'
 import { DT, type PlayerState } from './move.ts'
-import { F32_MAX, F32_TAU, at, f, f32_to_int } from './num.ts'
+import { F32_TAU, at, f, f32_to_int } from './num.ts'
 import { find_path, nearest_open, path_index } from './path.ts'
 import { hears, sees, type Noise } from './senses.ts'
 
@@ -78,14 +78,18 @@ export interface Entity {
   grab_ticks: number
   /** Hunt: ticks left of the charge it is in, this one included. */
   charge: number
-  /** Ticks until it has its breath back. Losing the prey does not give it back any sooner. */
+  /** Ticks until it has its breath back. However a charge ends, it is out of breath after it. */
   winded: number
+  /** How long that takes at the round's present speed stage. */
+  rest: number
   rng: Rng
 }
 
 /** A player the entity may perceive: living and in the maze. */
 export interface Seen {
   readonly id: number
+  /** It cannot take hold of them for now, and goes for anybody else it sees first. */
+  readonly immune?: boolean
   readonly st: Readonly<PlayerState>
 }
 
@@ -162,6 +166,7 @@ export function entity_spawn(m: MallMap, players: readonly Seen[], seed: bigint,
     grab_ticks: 0,
     charge: 0,
     winded: 0,
+    rest: ENTITY_WINDED_TICKS[0],
     rng,
   }
 }
@@ -181,6 +186,14 @@ export function entity_step(
 ): EntityOut {
   const out: EntityOut = { grabbed: null }
   e.state_ticks = Math.min(e.state_ticks + 1, U32_MAX)
+  e.rest = at(ENTITY_WINDED_TICKS, Math.min(speed_stage, ENTITY_WINDED_TICKS.length - 1))
+  // Whatever it is doing, it gets its breath back; a charge begins further down.
+  if (e.charge > 0) {
+    e.charge -= 1
+    if (e.charge === 0) e.winded = e.rest
+  } else if (e.winded > 0) {
+    e.winded -= 1
+  }
   if (e.state === 'Feeding') {
     if (e.state_ticks >= ENTITY_FEED_TICKS) entity_enter(e, 'Wander')
     return out
@@ -207,7 +220,8 @@ export function entity_step(
   } else {
     entity_perceive(e, m, players, noises, doors)
   }
-  entity_breathe(e, speed_stage)
+  // It charges for as long as its breath lasts, seen or not, and again only with its breath back and its prey in sight.
+  if (e.state === 'Hunt' && e.lost_ticks === 0 && e.charge === 0 && e.winded === 0) e.charge = ENTITY_CHARGE_TICKS
   entity_act(e, m, doors)
   if (e.state === 'Hunt') out.grabbed = entity_grab(e, m, players, round_tick, doors)
   return out
@@ -235,13 +249,14 @@ export function entity_reject_grab(e: Entity): void {
   e.grab_ticks = 0
 }
 
-/** Changes state, dropping everything that belonged to the old one. */
+/** Changes state, dropping everything that belonged to the old one. A charge cut short leaves it as winded as a whole one. */
 export function entity_enter(e: Entity, state: EntState): void {
   e.state = state
   e.state_ticks = 0
   e.wait_ticks = 0
   e.lost_ticks = 0
   e.grab_ticks = 0
+  if (e.charge > 0) e.winded = e.rest
   e.charge = 0
   e.repath_in = 0
   e.prey = null
@@ -299,14 +314,16 @@ function entity_perceive(
   e: Entity, m: MallMap, players: readonly Seen[], noises: readonly Noise[], doors: Doors,
 ): void {
   let nearest: Seen | null = null
-  let nearest_d = F32_MAX
+  let nearest_d = 0
   // Or else two players stepping about it in turn would restart the grab for ever.
-  const keep = e.state === 'Hunt' && entity_holds_prey(e, m, players, doors)
+  const keep = e.state === 'Hunt' && !players.some((p) => p.id === e.prey && p.immune) && entity_holds_prey(e, m, players, doors)
   for (const p of players) {
     if (keep && e.prey !== p.id) continue
     if (!sees(m, e.pos, e.yaw, p.st, doors)) continue
     const d = dist(e.pos, p.st.pos)
-    if (d < nearest_d) {
+    const spared = p.immune ?? false
+    const other = nearest?.immune ?? false
+    if (nearest === null || (spared === other ? d < nearest_d : other)) {
       nearest = p
       nearest_d = d
     }
@@ -329,20 +346,6 @@ function entity_perceive(
   }
   const n = entity_loudest(e.pos, m, noises, doors)
   if (n !== null && (e.state !== 'Investigate' || entity_arrived(e) || n.radius >= e.heard)) entity_investigate(e, n)
-}
-
-/**
- * Spends this tick's breath. It charges for as long as that lasts, seen or not, is then out of breath, and charges again
- * once it is not and has its prey in sight. A charge that ends because the prey is lost leaves it with its breath.
- */
-function entity_breathe(e: Entity, speed_stage: number): void {
-  if (e.charge > 0) {
-    e.charge -= 1
-    if (e.charge === 0) e.winded = at(ENTITY_WINDED_TICKS, Math.min(speed_stage, ENTITY_WINDED_TICKS.length - 1))
-  } else if (e.winded > 0) {
-    e.winded -= 1
-  }
-  if (e.state === 'Hunt' && e.lost_ticks === 0 && e.charge === 0 && e.winded === 0) e.charge = ENTITY_CHARGE_TICKS
 }
 
 function entity_speed(e: Entity): number {

@@ -38,6 +38,7 @@ class FakeWs implements WsLike {
 
 const HELLO = 1, INPUT = 2, PING = 3
 const token = Uint8Array.from({ length: 16 }, (_, i) => i + 1)
+const browser = Uint8Array.from({ length: 16 }, (_, i) => i + 101)
 const inp = { seq: 1, viewTick: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0 }
 
 function welcome(ver = PROTOCOL_VERSION) {
@@ -60,7 +61,7 @@ function setup(makeFails: (attempt: number) => boolean = () => false) {
   const statuses: SocketStatus[] = []
   const messages: ServerMsg[] = []
   const socket = new GameSocket({
-    url: 'ws://mall/ws', token, name: 'bob', now: () => clock.now, setTimer: clock.setTimer,
+    url: 'ws://mall/ws', token, browser, name: 'bob', now: () => clock.now, setTimer: clock.setTimer,
     makeWs: (url) => {
       if (makeFails(attempts++)) throw new Error('no sockets left')
       const ws = new FakeWs(url)
@@ -84,7 +85,7 @@ describe('GameSocket', () => {
     }
     t.ws().open()
     expect(t.ws().types()).toEqual([HELLO, 4])
-    expect([...t.ws().sent[0]!]).toEqual([1, PROTOCOL_VERSION, ...token, 3, 98, 111, 98])
+    expect([...t.ws().sent[0]!]).toEqual([1, PROTOCOL_VERSION, ...token, ...browser, 3, 98, 111, 98])
   })
 
   it('drops sends without throwing unless open', () => {

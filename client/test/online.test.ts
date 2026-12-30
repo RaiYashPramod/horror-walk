@@ -949,3 +949,56 @@ describe('coming into a round that is on', () => {
     expect(line()).toBe('Find the breakers. Power the exit.')
   })
 })
+
+it.each([['at a desk', false], ['on a phone', true]])('lets whoever is held before they have entered break free, in place of the warning, %s', async (_, phone) => {
+  const HELD = PF_ALIVE | PF_CONNECTED | PF_HELD
+  const veil = () => document.getElementById('enter-prompt') !== null
+  const struggle = () => !document.getElementById('struggle')!.hidden
+  game.dispose()
+  vi.stubGlobal('innerWidth', 800)
+  vi.stubGlobal('innerHeight', 360)
+  try {
+    const desk = document.body.appendChild(document.createElement('canvas'))
+    await startGame(() => (phone ? new TouchInput(document.body) : new DesktopInput(desk)))
+    let pressed = 0
+    net.link.send.mockImplementation((m: { t: string; inp?: { buttons: number } }) => void (m.t === 'input' && m.inp!.buttons & 16 && pressed++))
+    expect(veil()).toBe(true)
+    snap(HELD)
+    frame()
+    snap(HELD)
+    frame()
+    expect([veil(), struggle()]).toEqual([false, true])
+    for (let i = 0; i < 5; i++) {
+      if (phone) document.querySelector('#touch-layer')!.dispatchEvent(new PointerEvent('pointerdown', { pointerId: i + 1, clientX: 400, clientY: 200, bubbles: true }))
+      else window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }))
+      for (let k = 0; k < 5; k++) {
+        snap(HELD)
+        frame(20)
+      }
+    }
+    expect(pressed).toBe(5)
+    for (let i = 0; i < 4; i++) {
+      snap()
+      frame(20)
+    }
+    // And then they are warned as ever.
+    expect([veil(), struggle()]).toEqual([true, false])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('opens no menu for an Esc in the middle of a struggle, and runs the time down without news', () => {
+  const HELD = PF_ALIVE | PF_CONNECTED | PF_HELD
+  const painted = () => document.getElementById('struggle-time')!.getAttribute('stroke-dasharray')!.split(' ').length
+  const told = () => tell({ t: 'snapshot', snap: snapshot((tick += 2), [playerSnap(0, at.x, at.z, { flags: HELD, grabs: 1, struggleLeft: 1 })]) })
+  told()
+  frame()
+  frame()
+  const full = painted()
+  askPause()
+  expect(document.getElementById('pause')!.classList.contains('open')).toBe(false)
+  for (let i = 0; i < 20; i++) frame(100)
+  expect(painted()).toBeLessThan(0.65 * full)
+  expect(painted()).toBeGreaterThan(0.35 * full)
+})

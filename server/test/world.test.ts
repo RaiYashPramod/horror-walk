@@ -97,7 +97,7 @@ test('world: another version is rejected', () => {
 test('world: a malformed hello is rejected', () => {
   const long = world_test_hello(SESSION_VERSION, 1, '0123456789abcdefg')
   const not_utf8 = world_test_hello(SESSION_VERSION, 1, 'ab')
-  not_utf8[19] = 0xff
+  not_utf8[35] = 0xff
   const w = world_test_new()
   for (const [i, bad] of [long, not_utf8, [1]].entries()) {
     const conn = i + 1

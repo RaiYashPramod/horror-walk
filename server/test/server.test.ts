@@ -5,7 +5,7 @@ import { SESSION_VERSION } from '../src/session.ts'
 import { World } from '../src/world.ts'
 import { BINARY, NoteGame, RawClient, frame, serve, sleep, until, upgraded } from './net_helpers.ts'
 
-const hello = (token: number): Buffer => frame(true, BINARY, [1, SESSION_VERSION, ...Array<number>(16).fill(token), 1, 0x61])
+const hello = (token: number): Buffer => frame(true, BINARY, [1, SESSION_VERSION, ...Array<number>(32).fill(token), 1, 0x61])
 
 describe('loop', () => {
   test('an exception over one connection closes that one only, and is logged at most once a second', async () => {

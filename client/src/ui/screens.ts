@@ -47,6 +47,9 @@ const CSS = `
 .screen-results table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .screen-results td { padding: 5px 20px; text-align: left; }
 .screen-results td:last-child { text-align: right; }
+/* Whoever leaves keeps their row, so with newcomers there can be more of them than places. */
+.screen-results table.many { font-size: 12px; line-height: 14px; }
+.screen-results .many td { padding: 1px 20px; }
 .screen-results tr.total td { border-top: 1px solid rgba(201,214,212,0.3); padding-top: 10px; }
 .screen-reconnecting { background: rgba(3,6,7,0.7); }
 .screen-rejected { background: #05090a; z-index: ${Z.rejected}; gap: 20px; }
@@ -98,6 +101,7 @@ function render(s: Exclude<Screen, { kind: 'none' }>, onRename: () => void): HTM
       return [el('div', s.text, 'low')]
     case 'results': {
       const table = document.createElement('table')
+      table.classList.toggle('many', s.rows.length > 6)
       table.append(
         ...s.rows.map((r) => row('', r.name, OUTCOMES[r.outcome] ?? '—', r.outcome === OUTCOME_ESCAPED ? `${r.secondsLeft} s left` : '')),
         row('total', 'Team', '', String(s.teamScore)),
