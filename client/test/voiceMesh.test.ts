@@ -29,6 +29,8 @@ const online = new Map<number, Mesh>()
 let said: { from: number; to: number; m: Signal }[]
 /** Lets a message through, or not. */
 let passes: (m: Signal) => boolean
+/** Whether the browser refuses the list of servers. */
+let refused: (config: RTCConfiguration) => boolean
 const streams = new Map<string, unknown>()
 
 class Player {
@@ -50,6 +52,7 @@ class Player {
       },
       servers: async () => [{ urls: 'stun:x' }],
       makePc: (config) => {
+        if (refused(config)) throw new SyntaxError('bad address')
         const pc = new FakePc(config)
         this.pcs.push(pc)
         return pc as unknown as RTCPeerConnection
@@ -81,6 +84,7 @@ beforeEach(() => {
   streams.clear()
   said = []
   passes = () => true
+  refused = () => false
   FakePc.works = true
 })
 afterEach(() => {
@@ -241,6 +245,25 @@ describe('mending', () => {
     const [a, b] = await pair()
     await settle(15_000)
     expect([a.states, b.states]).toEqual(['1:connected', '0:connected'])
+  })
+
+  it('goes on with public servers if the browser refuses the list', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    refused = ({ iceServers }) => iceServers![0]!.urls === 'stun:x'
+    const [a, b] = await pair()
+    expect([a.states, b.states]).toEqual(['1:connected', '0:connected'])
+    expect(a.pcs[0]!.config.iceServers).toEqual([{ urls: 'stun:stun.l.google.com:19302' }])
+  })
+
+  it.each([0, 1])('does not wait for its time once player %i is back, if it broke with the way to the server', async (id) => {
+    const players = await pair()
+    online.delete(id)
+    for (const p of players) p.pcs[0]!.go('failed')
+    await settle(5000)
+    online.set(id, players[id]!.mesh)
+    players[id]!.mesh.setPlayers([0, 1], true)
+    await settle()
+    expect(players.map((p) => p.states)).toEqual(['1:connected', '0:connected'])
   })
 
   it('asks for another when only the one who does not offer has noticed', async () => {

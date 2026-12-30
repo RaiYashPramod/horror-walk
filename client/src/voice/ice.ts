@@ -1,7 +1,8 @@
 /** The STUN and TURN servers, which the game server knows. */
 const KEEP_MS = 300_000
 const TIMEOUT_MS = 6000
-const FALLBACK: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
+/** Good in any browser. */
+export const FALLBACK: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
 
 /** `/ice` beside the game's `/ws`. */
 export function iceUrl(server: string): string {

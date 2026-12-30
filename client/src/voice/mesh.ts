@@ -69,7 +69,8 @@ export class Mesh {
     // Before any offer, which means nothing to somebody who does not know us.
     if (!m.re) this.hi(id, true)
     if (!known) peer.link = this.link(id, m.me)
-    else if (m.n !== peer.link?.n) peer.link?.complain()
+    // If it broke together with the way to the server, whatever was said to mend it is lost.
+    else if (m.n !== peer.link?.n || peer.link.state !== 'connected') peer.link?.complain()
   }
 
   private link(id: number, you: string): Link {

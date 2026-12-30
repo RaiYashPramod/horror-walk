@@ -110,6 +110,21 @@ describe('DesktopInput keys', () => {
   })
 })
 
+describe('DesktopInput taking the pointer', () => {
+  it('leaves it for as long as something else needs the click, from the menu too', () => {
+    setLocked(false)
+    el.requestPointerLock = vi.fn(async () => {})
+    let busy = true
+    input.beforeLock = () => busy
+    el.click()
+    input.resume()
+    expect(el.requestPointerLock).not.toHaveBeenCalled()
+    busy = false
+    el.click()
+    expect(el.requestPointerLock).toHaveBeenCalledOnce()
+  })
+})
+
 describe('DesktopInput focus loss', () => {
   const holdEverything = () => ['KeyW', 'KeyD', 'ShiftLeft', 'KeyC', 'KeyE', 'KeyF'].forEach((c) => down(c))
 

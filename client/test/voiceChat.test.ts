@@ -15,7 +15,7 @@ import { FakePc, FakeStream } from './fakeRtc'
 const THEM = 'fedcba9876543210'
 let ctx: FakeContext
 let voice: VoiceChat
-let track: { enabled: boolean; stop: () => void; addEventListener: (type: string, cb: () => void) => void }
+let track: { enabled: boolean; muted?: boolean; stop: () => void; addEventListener: (type: string, cb: () => void) => void }
 let ended: () => void
 let pcs: FakePc[]
 const getUserMedia = vi.fn()
@@ -86,6 +86,72 @@ describe('the microphone', () => {
     greet()
     await settle()
     expect(getUserMedia.mock.calls).toEqual([[{ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }]])
+    expect(voice.mic).toBe('live')
+  })
+
+  describe('and the click that would lock the pointer', () => {
+    const allow = (state: string | null) => {
+      const query = async () => {
+        if (state === null) throw new TypeError('no such permission')
+        return { state }
+      }
+      Object.defineProperty(navigator, 'permissions', { value: { query }, configurable: true })
+      voice.dispose()
+      voice = make()
+    }
+    afterEach(() => void Reflect.deleteProperty(navigator, 'permissions'))
+
+    it.each([['has to ask', 'prompt'], ['cannot say', null]])('are two clicks if the browser %s', async (_, state) => {
+      allow(state)
+      await settle()
+      getUserMedia.mockReturnValue(new Promise(() => {}))
+      expect(voice.askFirst()).toBe(true)
+      expect(getUserMedia).toHaveBeenCalledOnce()
+      // The other half of a double click, and then the next one, whether or not there is an answer.
+      await settle(200)
+      expect(voice.askFirst()).toBe(true)
+      await settle(400)
+      expect(voice.askFirst()).toBe(false)
+      enter()
+      expect(getUserMedia).toHaveBeenCalledOnce()
+    })
+
+    it.each(['granted', 'denied'])('are one if the answer is known: %s', async (state) => {
+      allow(state)
+      await settle()
+      expect(voice.askFirst()).toBe(false)
+      expect(getUserMedia).not.toHaveBeenCalled()
+      enter()
+      expect(getUserMedia).toHaveBeenCalledOnce()
+    })
+
+    it('are one if voice is off, or the question was put at Join', async () => {
+      allow('prompt')
+      settings.mic = false
+      expect(voice.askFirst()).toBe(false)
+      settings.mic = true
+      await settle()
+      expect(voice.askFirst()).toBe(false)
+      expect(getUserMedia).toHaveBeenCalledOnce()
+    })
+  })
+
+  it('can be muted before the browser has answered', async () => {
+    press()
+    expect(voice.mic).toBe('off')
+    enter()
+    press()
+    expect(voice.mic).toBe('muted')
+    await settle()
+    expect([voice.mic, track.enabled]).toEqual(['muted', false])
+  })
+
+  it('is off for as long as the system silences it', async () => {
+    enter()
+    await settle()
+    track.muted = true
+    expect(voice.mic).toBe('off')
+    track.muted = false
     expect(voice.mic).toBe('live')
   })
 

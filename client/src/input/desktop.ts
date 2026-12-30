@@ -21,6 +21,8 @@ export class DesktopInput implements InputSource {
   /** A toggle, not a held key, so it survives losing the pointer lock. */
   private flashlight = false
   readonly look = new Look()
+  /** Asked before the pointer is taken. True if this click was needed for something else, for which the player needs the pointer. */
+  beforeLock: () => boolean = () => false
   private readonly interact = new Press()
 
   constructor(private readonly el: HTMLElement) {
@@ -191,7 +193,7 @@ export class DesktopInput implements InputSource {
   }
 
   private requestLock(): void {
-    if (this.locked || this.paused || modalTaken()) return
+    if (this.locked || this.paused || modalTaken() || this.beforeLock()) return
     // Missing on some mobile browsers; refused (as a rejected promise) if clicked too soon after Esc.
     const request = this.el.requestPointerLock?.() as Promise<void> | undefined
     request?.catch(() => {})

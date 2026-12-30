@@ -14,6 +14,23 @@ export async function openMic(): Promise<Source> {
   return { stream, close: () => release(stream) }
 }
 
+/**
+ * Whether opening the microphone may put a question to the player. Until the browser has said, and where it cannot say, it
+ * may. One that was refused for good is refused without a question.
+ */
+export function watchPrompt(): () => boolean {
+  if (!(navigator.mediaDevices as MediaDevices | undefined)) return () => false
+  let status: PermissionStatus | null = null
+  void (async () => {
+    try {
+      status = await navigator.permissions.query({ name: 'microphone' as PermissionName })
+    } catch {
+      // Not every browser knows of this one.
+    }
+  })()
+  return () => status === null || status.state === 'prompt'
+}
+
 /** C, E, G and B above middle C, low enough to come through a wall. */
 const PITCHES = [262, 330, 392, 494]
 const TONE_LEVEL = 0.25

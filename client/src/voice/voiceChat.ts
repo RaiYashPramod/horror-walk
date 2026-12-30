@@ -10,13 +10,15 @@ import { setVoiceNote, VOICE_NOTE } from '../ui/switchRow'
 import { exposeVoice } from './debug'
 import { iceServers } from './ice'
 import { Mesh } from './mesh'
-import { openMic, openTone, whyNoMic, type Source } from './mic'
+import { openMic, openTone, watchPrompt, whyNoMic, type Source } from './mic'
 import { hearing, silent, Speaking, voiceMix, type Role, type VoiceMix } from './mix'
 import { Meter, Speaker } from './speaker'
 
 /** How often levels are read and walls looked for. */
 const LOOK_MS = 100
 const VOLUME_TAU = 0.03
+/** The second click of a double one is no answer to what the first brought up. */
+const DOUBLE_CLICK_MS = 500
 
 export type MicState = 'off' | 'live' | 'muted'
 
@@ -62,6 +64,9 @@ export class VoiceChat {
   private asked = false
   /** Tells an answer that comes too late from the one waited for. */
   private asking = 0
+  /** Since when the browser has been asked and has not answered; null while it owes no answer. */
+  private pendingSince: number | null = null
+  private readonly mayPrompt = watchPrompt()
   private muted = false
   private mine: { meter: Meter; node: AudioNode; speaking: Speaking } | null = null
 
@@ -87,11 +92,25 @@ export class VoiceChat {
   }
 
   get mic(): MicState {
-    return !this.source ? 'off' : this.muted ? 'muted' : 'live'
+    // The system may silence it too: a call, or a switch on the device.
+    if (this.source?.stream.getAudioTracks()[0]?.muted) return 'off'
+    if (this.muted) return 'muted'
+    return this.source ? 'live' : 'off'
   }
 
   get id(): number | null {
     return this.me
+  }
+
+  /**
+   * Call from a click that would lock the pointer. If the browser is going to put a question about the microphone, this
+   * asks now and returns true: the player needs the pointer to answer. The next click is free again.
+   */
+  askFirst(): boolean {
+    if (this.pendingSince !== null) return performance.now() - this.pendingSince < DOUBLE_CLICK_MS
+    if (this.asked || !this.wanted || this.stopped || this.opts.tone || !this.mayPrompt()) return false
+    this.askMic()
+    return true
   }
 
   /** Call from the click or tap with which the player comes in. Asks for the microphone unless it has been. */
@@ -101,9 +120,11 @@ export class VoiceChat {
     if (this.opts.tone && this.me === null) return
     this.asked = true
     const asking = ++this.asking
+    this.pendingSince = performance.now()
     void (this.opts.tone ? openTone(this.me!) : openMic()).then(
       (source) => {
         if (asking !== this.asking) return source.close()
+        this.pendingSince = null
         this.source = source
         const [track] = source.stream.getAudioTracks()
         track?.addEventListener('ended', () => {
@@ -117,7 +138,10 @@ export class VoiceChat {
         this.mesh?.updateTrack()
       },
       (e: unknown) => {
-        if (asking === this.asking) setVoiceNote(whyNoMic(e))
+        if (asking !== this.asking) return
+        this.pendingSince = null
+        this.muted = false
+        setVoiceNote(whyNoMic(e))
       },
     )
   }
@@ -150,8 +174,9 @@ export class VoiceChat {
     }
   }
 
+  /** Also before the browser has answered, for whoever wants to come in muted. */
   toggleMute(): void {
-    if (!this.source) return
+    if (!this.source && this.pendingSince === null) return
     this.muted = !this.muted
     this.gate()
   }
@@ -196,7 +221,6 @@ export class VoiceChat {
     if (settings.mic === this.wanted || this.stopped) return
     this.wanted = settings.mic
     if (this.wanted) {
-      this.muted = false
       this.askMic()
       this.connect()
       return
@@ -269,6 +293,8 @@ export class VoiceChat {
 
   private closeMic(): void {
     this.asking++
+    this.pendingSince = null
+    this.muted = false
     this.mine?.node.disconnect()
     this.mine = null
     this.source?.close()

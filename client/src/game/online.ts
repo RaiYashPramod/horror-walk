@@ -2,6 +2,7 @@
 import { AudioScene, playCues } from '../audio/scene'
 import { Sound } from '../audio/sound'
 import { onSideTap } from '../input/sideTap'
+import { DesktopInput } from '../input/desktop'
 import type { InputSource } from '../input/source'
 import { TouchInput } from '../input/touch'
 import { PF_CROUCHED, PF_FLASHLIGHT, pitchToRad, yawToRad, type EntitySnap, type PlayerSnap } from '../net/codec'
@@ -106,6 +107,7 @@ export async function startOnline(opts: {
   voice.send = (to, data) => socket.send({ t: 'signal', to, data })
   sound.onStart = (ctx, out) => voice.start(ctx, out)
   if (touch) touch.onMic = () => voice.toggleMute()
+  if (input instanceof DesktopInput) input.beforeLock = () => voice.askFirst()
   hud.view.doors = state.doors
   /** Whether nobody could stand at a place in the scene, which is simulation space with z turned about. */
   const blocked = (at: Vec2) => state.map?.circleBlocked({ x: at.x, z: -at.z }, RADIUS, state.doors) ?? true

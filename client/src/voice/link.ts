@@ -1,4 +1,5 @@
 /** The connection to one other player: made, mended when it breaks, and made anew when it cannot be mended. */
+import { FALLBACK } from './ice'
 import type { Candidate } from './signal'
 
 export type LinkMsg =
@@ -135,7 +136,14 @@ export class Link {
     this.drop()
     this.n = n
     this.wait(this.tries < EAGER_TRIES ? PATIENCE_MS : PATIENCE_LATER_MS)
-    const pc = this.host.makePc({ iceServers })
+    let pc: RTCPeerConnection
+    try {
+      pc = this.host.makePc({ iceServers })
+    } catch (e) {
+      // One address that the browser does not like spoils the whole list.
+      console.warn('voice: cannot use the servers from /ice:', e)
+      pc = this.host.makePc({ iceServers: FALLBACK })
+    }
     this.pc = pc
     pc.onicecandidate = ({ candidate }) => {
       if (pc !== this.pc || !candidate?.candidate) return

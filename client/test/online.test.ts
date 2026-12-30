@@ -773,3 +773,23 @@ it('has a scene leave the prompt that was up when it began', async () => {
   expect(document.getElementById('red-edge')).not.toBeNull()
   expect(document.getElementById('enter-prompt')).not.toBeNull()
 })
+
+it('keeps the first click for the question about the microphone, and locks the pointer on the next', async () => {
+  game.dispose()
+  const desk = document.body.appendChild(document.createElement('canvas'))
+  desk.requestPointerLock = vi.fn(async () => {})
+  const getUserMedia = vi.fn(() => new Promise(() => {}))
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
+  try {
+    await startGame(() => new DesktopInput(desk))
+    desk.click()
+    expect([getUserMedia.mock.calls.length, vi.mocked(desk.requestPointerLock).mock.calls.length]).toEqual([1, 0])
+    frame(600)
+    // Still told what to do.
+    expect(document.getElementById('enter-prompt')!.textContent).toContain('Click to enter')
+    desk.click()
+    expect([getUserMedia.mock.calls.length, vi.mocked(desk.requestPointerLock).mock.calls.length]).toEqual([1, 1])
+  } finally {
+    Reflect.deleteProperty(navigator, 'mediaDevices')
+  }
+})
