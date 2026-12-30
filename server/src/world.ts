@@ -3,11 +3,12 @@
 // in `session.ts`. Player ids and everything else a client says are only ever compared, never used as indices.
 import { Bytes } from './bytes.ts'
 import {
-  BTN_INTERACT, ENT_FEEDING, codec_doors, encode_event, encode_map_data, encode_results, encode_roster, encode_snapshot,
+  BTN_FLASH, BTN_INTERACT, BTN_STRUGGLE, ENT_FEEDING, codec_doors, encode_event, encode_map_data, encode_results, encode_roster, encode_snapshot,
   stamina_to_u8, to_units, type EntitySnap, type GameEvent, type Input, type ResultRow, type Snapshot,
 } from './codec.ts'
 import {
-  entity_confirm_grab, entity_rand, entity_reject_grab, entity_spawn, entity_step, entity_wire, type Entity, type Seen,
+  entity_confirm_grab, entity_hold, entity_rand, entity_reject_grab, entity_spawn, entity_step, entity_stun, entity_wire,
+  type Entity, type Seen,
 } from './entity.ts'
 import {
   history_clamp_view, history_entity_at, history_new, history_record, type History,
@@ -26,6 +27,9 @@ import { noise_of, type Noise } from './senses.ts'
 import {
   SESSION_MAX_PLAYERS, session_is_joined, session_on_close, session_on_message, session_on_open,
 } from './session.ts'
+import {
+  STRUGGLE_IMMUNE_TICKS, STRUGGLE_STAMINA, struggle_new, struggle_press, struggle_progress, struggle_step, type Struggle,
+} from './struggle.ts'
 
 /**
  * Inputs that may stay waiting from tick to tick. With more, a tick applies two instead of one to catch up, and once the
@@ -65,6 +69,7 @@ export const WORLD_FLASH = 8
 export const WORLD_ESCAPED = 16
 export const WORLD_CAUGHT = 32
 export const WORLD_CONNECTED = 64
+export const WORLD_HELD = 128
 
 const U8_MAX = 0xff
 const U32_MAX = 0xffffffff
@@ -99,6 +104,14 @@ export interface Player {
   interact_held: boolean
   /** Interact was pressed in a discarded input; the next tick that applies one counts it as held. */
   press_owed: boolean
+  /** The struggle button in the newest input applied or discarded: only its going down is a press. */
+  struggle_down: boolean
+  /** Times the entity has had hold of them this round. */
+  grabs: number
+  /** Present exactly while it has. */
+  held: Struggle | null
+  /** Ticks for which they cannot be grabbed, having just torn loose. */
+  immune: number
   /** Inputs this player may still have applied; see `WORLD_ALLOWANCE`. */
   allowance: number
   /** Messages and bytes they may still have passed on, as of `signal_tick`. A new connection does not refill them. */
@@ -212,10 +225,21 @@ function world_recent_view(view: number, now: number): number {
   return Math.max(view, now - WORLD_REWIND, 0)
 }
 
-/** Drops the oldest waiting input unapplied, all but its press of interact. The next one applied acknowledges it. */
-export function world_discard_oldest(p: Player): void {
+/** Takes note of the struggle button in an input, whatever becomes of the rest of it. */
+function world_note_press(p: Player, inp: Input, now: number): void {
+  const down = (inp.buttons & BTN_STRUGGLE) !== 0
+  if (down && !p.struggle_down && p.held !== null) struggle_press(p.held, now)
+  p.struggle_down = down
+}
+
+/**
+ * Drops the oldest waiting input unapplied, all but its presses of interact and struggle. The next one applied
+ * acknowledges it.
+ */
+export function world_discard_oldest(p: Player, now: number): void {
   const inp = p.queue.shift()
   if (inp === undefined) return
+  world_note_press(p, inp, now)
   const held = (inp.buttons & BTN_INTERACT) !== 0
   if (held && !p.interact_held) p.press_owed = true
   p.interact_held = held
@@ -227,6 +251,7 @@ export function world_clear_inputs(p: Player): void {
   p.last_seq = p.accepted_seq
   p.interact_held = false
   p.press_owed = false
+  p.struggle_down = false
   p.hold = 0
 }
 
@@ -248,7 +273,7 @@ export function world_move_players(w: World, noises: Noise[]): number[] {
     const take = Math.min(want, p.allowance)
     if (take === p.allowance) {
       // The last of the allowance: it goes on the newest inputs.
-      while (p.queue.length > take + WORLD_BACKLOG) world_discard_oldest(p)
+      while (p.queue.length > take + WORLD_BACKLOG) world_discard_oldest(p, w.tick)
     }
     let applied = false
     for (let k = 0; k < take; k++) {
@@ -256,8 +281,9 @@ export function world_move_players(w: World, noises: Noise[]): number[] {
       if (inp === undefined) break
       p.allowance -= 1
       applied = true
+      world_note_press(p, inp, w.tick)
       const from = p.st.pos
-      p.st = move_step(p.st, inp, w.map, doors)
+      p.st = move_step(p.st, p.held === null ? inp : world_pinned(inp), w.map, doors)
       p.last_seq = inp.seq
       p.last_view = history_clamp_view(inp.view_tick, w.tick)
       const moved = p.st.pos.x !== from.x || p.st.pos.z !== from.z
@@ -273,10 +299,15 @@ export function world_move_players(w: World, noises: Noise[]): number[] {
       continue
     }
     p.silent = 0
-    if (p.interact_held || p.press_owed) holding.push(p.id)
+    if (p.held === null && (p.interact_held || p.press_owed)) holding.push(p.id)
     p.press_owed = false
   }
   return holding
+}
+
+/** All that somebody held can still do is look about and use the torch. */
+function world_pinned(inp: Input): Input {
+  return { ...inp, mx: 0, mz: 0, buttons: inp.buttons & BTN_FLASH }
 }
 
 /**
@@ -345,6 +376,8 @@ export function world_seen(w: World): Seen[] {
 function world_step_entity(w: World, noises: readonly Noise[], ev: GameEvent[]): void {
   const e = w.ent
   if (e === null) return
+  for (const p of w.players) p.immune = Math.max(p.immune - 1, 0)
+  if (e.state === 'Holding') world_struggle(w, e, ev)
   const seen = world_seen(w)
   const act = entity_step(e, w.map, seen, noises, w.round.phase_ticks, speed_stage(w.round), round_doors(w.round))
   // Refusals count against one prey in one hunt, whether or not a later one is ever reported.
@@ -354,9 +387,8 @@ function world_step_entity(w: World, noises: readonly Noise[], ev: GameEvent[]):
   }
   if (act.grabbed === null) return
   const i = world_index(w, act.grabbed)
-  if (i !== null && world_judge_grab(w, i, e.pos)) {
-    entity_confirm_grab(e)
-    world_catch(w, i, ev)
+  if (i !== null && at(w.players, i).immune === 0 && world_judge_grab(w, i, e.pos)) {
+    world_seize(w, i, e, ev)
   } else {
     entity_reject_grab(e)
   }
@@ -387,8 +419,45 @@ export function world_judge_grab(w: World, i: number, entity: Vec2): boolean {
   return stands
 }
 
+/** A grab has landed. Player `i` may struggle, unless they have used that up or are not there to do it. */
+function world_seize(w: World, i: number, e: Entity, ev: GameEvent[]): void {
+  const p = at(w.players, i)
+  p.grabs = Math.min(p.grabs + 1, U8_MAX)
+  p.held = p.conn === null ? null : struggle_new(p.grabs)
+  if (p.held === null) {
+    entity_confirm_grab(e)
+    world_catch(w, i, ev)
+    return
+  }
+  p.hold = 0
+  p.st = { ...p.st, sprinting: false, crouched: false }
+  entity_hold(e, p.id, p.st.pos)
+}
+
+/** One tick of the struggle with whom the entity holds. Whoever has lost their connection has lost it. */
+function world_struggle(w: World, e: Entity, ev: GameEvent[]): void {
+  const i = e.prey === null ? null : world_index(w, e.prey)
+  const p = i === null ? null : at(w.players, i)
+  if (i === null || p === null || p.held === null) {
+    entity_stun(e)
+    return
+  }
+  const how = p.conn === null ? 'lost' : struggle_step(p.held)
+  if (how === 'held') return
+  if (how === 'lost') {
+    entity_confirm_grab(e)
+    world_catch(w, i, ev)
+    return
+  }
+  p.held = null
+  p.immune = STRUGGLE_IMMUNE_TICKS
+  p.st = { ...p.st, stamina: Math.max(p.st.stamina, STRUGGLE_STAMINA), winded: false }
+  entity_stun(e)
+}
+
 function world_catch(w: World, i: number, ev: GameEvent[]): void {
   const p = at(w.players, i)
+  p.held = null
   p.outcome = 'Caught'
   ev.push({ kind: 'Caught', player: p.id })
 }
@@ -416,6 +485,9 @@ function world_advance_round(w: World, ev: GameEvent[]): void {
         p.st.winded = false
         p.st.crouched = false
         p.st.sprinting = false
+        p.grabs = 0
+        p.held = null
+        p.immune = 0
         world_clear_inputs(p)
       }
       break
@@ -558,6 +630,7 @@ function world_flags(p: Player): number {
   if (p.outcome === 'Escaped') flags |= WORLD_ESCAPED
   if (p.outcome === 'Caught') flags |= WORLD_CAUGHT
   if (p.conn !== null) flags |= WORLD_CONNECTED
+  if (p.held !== null) flags |= WORLD_HELD
   return flags
 }
 
@@ -565,7 +638,7 @@ function world_flags(p: Player): number {
 function world_entity_for(w: World, p: Player): EntitySnap | null {
   const e = w.ent
   if (e === null || (p.outcome === 'Inside' && !(dist(e.pos, p.st.pos) <= WORLD_ENTITY_VIEW))) return null
-  return { state: entity_wire(e.state), floor: 0, x: to_units(e.pos.x), z: to_units(e.pos.z), yaw: e.yaw }
+  return { state: entity_wire(e), floor: 0, x: to_units(e.pos.x), z: to_units(e.pos.z), yaw: e.yaw }
 }
 
 /** One snapshot per connected player: alike but for the acknowledgement, stamina, hold and entity. */
@@ -577,7 +650,8 @@ function world_send_snapshots(w: World, out: Outbound[]): void {
     ack_seq: 0, stamina: 0,
     players: w.players.map((p) => ({
       id: p.id, flags: world_flags(p), floor: 0, x: to_units(p.st.pos.x), z: to_units(p.st.pos.z),
-      yaw: p.st.yaw, pitch: p.st.pitch,
+      yaw: p.st.yaw, pitch: p.st.pitch, grabs: p.grabs,
+      struggle: p.held === null ? 0 : struggle_progress(p.held), struggle_left: p.held === null ? 0 : p.held.left,
     })),
     ent_flags: w.ent !== null && w.ent.state === 'Feeding' ? ENT_FEEDING : 0, entity: null,
   }

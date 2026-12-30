@@ -1,7 +1,11 @@
-# Wire protocol (version 2)
+# Wire protocol (version 3)
 
 The contract between the server and the browser client. The server codec is
 `server/src/codec.ts`; its tests assert the hex examples below.
+
+Version 3 differs from version 2 in the Snapshot: each Player is 14 bytes instead of 11 (`grabs`, `struggle` and
+`struggle_left` at its end) and has flag bit7, and Entity `state` has 6, 7 and 8. In the Input, `buttons` bit4 has a
+meaning. No other message changed.
 
 ## Framing and encoding
 
@@ -21,19 +25,19 @@ The contract between the server and the browser client. The server codec is
 
 | Type | Name | Body |
 |---|---|---|
-| `0x01` | Hello | `ver u8 (=2)`, `token [u8;16]`, `name_len u8 (0..16)`, `name utf8` |
+| `0x01` | Hello | `ver u8 (=3)`, `token [u8;16]`, `name_len u8 (0..16)`, `name utf8` |
 | `0x02` | Input | `seq u32`, `view_tick u32`, `mx i8`, `mz i8`, `yaw u16`, `pitch i16`, `buttons u8` |
 | `0x03` | Ping | `nonce u32`, `client_ms u32` |
 | `0x04` | Start | — |
 | `0x05` | Signal | `to u8`, `payload` (1..16384 bytes, to the end of the message) |
 
-`buttons`: bit0 sprint, bit1 crouch, bit2 interact, bit3 flashlight. `mx`/`mz` in −127..127
+`buttons`: bit0 sprint, bit1 crouch, bit2 interact, bit3 flashlight, bit4 struggle. `mx`/`mz` in −127..127
 (strafe right +, forward +). `pitch` in −16384..16384 (±90°). `view_tick` = the server tick the
 client was rendering when it sampled this input. Interact has one use: throwing breakers (see
-Playing a round).
+Playing a round). Struggle has one use as well: tearing loose while held (see Being held).
 
 The server clamps rather than rejects an `mx`/`mz` of −128 (to −127) and a `pitch` outside
-±16384. A Hello with another `ver` (version 1 included) still parses, so the server can answer
+±16384. A Hello with another `ver` (an older version included) still parses, so the server can answer
 Reject 2.
 
 ## Sessions and close codes
@@ -80,7 +84,7 @@ Reject 2.
 
 | Type | Name | Body |
 |---|---|---|
-| `0x81` | Welcome | `ver u8 (=2)`, `player_id u8`, `tick u32`, `tick_hz u8 (=30)`, `snap_hz u8 (=15)`, `phase u8`, `seed_lo u32`, `flicker_seed u32` |
+| `0x81` | Welcome | `ver u8 (=3)`, `player_id u8`, `tick u32`, `tick_hz u8 (=30)`, `snap_hz u8 (=15)`, `phase u8`, `seed_lo u32`, `flicker_seed u32` |
 | `0x82` | Snapshot | `tick u32`, `phase u8`, `time_left_s u16`, `light_stage u8`, `breakers u8`, `needed u8`, `doors u8`, `hold u8`, `ack_seq u32`, `stamina u8`, `n u8`, then `n ×` Player, `ent_flags u8`, Entity if bit0 set |
 | `0x83` | Event | `kind u8`, body by kind |
 | `0x84` | Roster | `n u8`, `n × (id u8, name_len u8, name)` |
@@ -90,14 +94,11 @@ Reject 2.
 | `0x89` | MapData | `part u8`, `parts u8`, then a piece of the map (below) |
 | `0x8a` | Signal | `from u8`, `payload` (1..16384 bytes, to the end of the message) |
 
-The server never sends `0x88` in version 2.
+The server never sends `0x88` in version 3.
 
 `seed_lo` is the low 32 bits of the map's `seed` (0 for a map made by hand). It is informational:
 the map itself arrives in MapData, which always follows Welcome. It is the seed at the time of the
 Welcome: later mazes have their own, in MapData.
-
-Signal was added within version 2. No other message changed, a client that does not know `0x8a` ignores it as below, and
-a client is served by the very server it talks to, so none sends `0x05` to a server that does not know it.
 
 ### Unknown values
 
@@ -115,20 +116,21 @@ know carries on:
 
 ### Snapshot
 
-Player = `id u8`, `flags u8`, `floor u8`, `x i16`, `z i16`, `yaw u16`, `pitch i16` (11 bytes).
-Flags: bit0 alive-in-mall, 1 crouched, 2 sprinting, 3 flashlight, 4 escaped, 5 caught, 6 connected.
+Player = `id u8`, `flags u8`, `floor u8`, `x i16`, `z i16`, `yaw u16`, `pitch i16`, `grabs u8`,
+`struggle u8`, `struggle_left u8` (14 bytes).
+Flags: bit0 alive-in-mall, 1 crouched, 2 sprinting, 3 flashlight, 4 escaped, 5 caught, 6 connected, 7 held.
 
 Entity = `state u8`, `floor u8`, `x i16`, `z i16`, `yaw u16` (8 bytes). `ent_flags` bit1 = feeding.
 
 | Part | Bytes |
 |---|---|
 | Header: the type byte through `n` | 19 |
-| Each Player | 11 |
+| Each Player | 14 |
 | `ent_flags` | 1 |
 | Entity, only if bit0 of `ent_flags` | 8 |
 
-A Snapshot is `19 + 11n + 1 + (8 if bit0 of ent_flags)` bytes: with 4 players, 72 with the entity
-and 64 without.
+A Snapshot is `19 + 14n + 1 + (8 if bit0 of ent_flags)` bytes: with 4 players, 84 with the entity
+and 76 without.
 
 - `breakers`: bit *i* set = a player has thrown breaker *i* (numbering under MapData).
 - `needed`: how many breakers have to be thrown this round to open the exit: 3, or 2 when only one
@@ -142,6 +144,11 @@ and 64 without.
   when not holding. It may pause for up to 6 ticks when Inputs arrive late, and stays at its value
   meanwhile. The 60th tick throws it and puts `hold` back to 0, so 59 is the most that is seen: go by
   BreakerThrown for success.
+
+- `grabs`: how many times the entity has had hold of that player this round, the present one included. Two can be
+  escaped from; the third is the end.
+- `struggle`: while flag bit7 is set, how far they have got with tearing loose, `255 × presses / needed` rounded down.
+- `struggle_left`: while it is set, the ticks they still have, 120 at most. Without bit7 both are 0.
 
 `ack_seq` is the newest Input applied or discarded. It stops advancing while the player is escaped, caught or
 spectating, since their inputs are not applied; do not wait for it then. The next lobby passes all
@@ -189,8 +196,30 @@ The server decides all of this; a client needs it to show the right thing.
     holding the same breaker, paused or not.
 
   It is loud: the entity hears it from 30 m, 15 m through walls.
+- **Noise**: a player who moves in a tick is heard from 14 m sprinting, 6 m walking and 2 m crouched, and one who does
+  not is not heard. Walls in between halve that. Any noise it hears draws the entity, unless it hunts or is on its way to
+  a louder one. While it is Dormant only one that carries further than 6 m does, of what a player does: running and
+  throwing a breaker.
+- **The chase**: on seeing a player the entity charges (state Hunt) at 5 m/s for 120 ticks. Then it is out of breath
+  (Winded), at 2 m/s for 150 ticks, or 120 in light stage 1 and 90 in stage 2, and still comes after them. With its
+  breath back it charges again as soon as it sees them. If it has not seen them for 60 ticks, it searches around where it
+  last did for 240.
+- **Hiding**: whoever crouches in a cover cell is not seen, unless the entity is within 1.5 m with no wall in between.
+- **Being held**: when the entity has a player within reach for 9 ticks it takes hold of them. That does not catch them yet:
+  - The player (flag bit7) and the entity (state Holding) stay where they are. Of the player's Inputs only `yaw`,
+    `pitch`, the flashlight and the struggle button do anything.
+  - A press is the struggle button going from up to down between one Input and the next, in the order of `seq`. Discarded
+    Inputs count too. Kept down it is one press; presses while not held are none. At most 12 count in any 30 ticks, and
+    the rest are dropped without notice.
+  - The first grab of a round takes 14 presses and the second 22, within 120 ticks. From the third grab on there is no
+    struggle: it is a catch.
+  - Enough presses: the player is free, with a `stamina` of at least 0.5, not `winded`, and cannot be grabbed for 60
+    ticks. The entity is Stunned where it stands for 120 ticks, and then searches around there.
+  - Too few, or the player's connection is lost: Caught, as below. Whoever has no connection when they are grabbed is
+    caught at once.
+  - There is no Event for being taken hold of or for tearing loose: go by bit7 of `flags`.
 - **Exit**: `E` cells are walls until the exit opens. A player who then steps into one has escaped.
-- **Lights**: stage 1 after 4 minutes, stage 2 after 6. The entity gets faster with each.
+- **Lights**: stage 1 after 4 minutes, stage 2 after 6. The entity gets its breath back sooner with each.
 - **End**: the round lasts 8 minutes (14 400 ticks) at most and ends early when nobody is left in the
   maze. Whoever is still inside when time runs out is caught. Results are shown for 15 s (450
   ticks), then the next lobby opens.
@@ -293,7 +322,8 @@ have at most 6 rooms of 12 × 12.
   radians = `pitch × (π/2) / 16384`.
 - **Stamina** (Snapshot `u8`): `round(stamina × 255)` with stamina clamped to 0..1 (0 = empty,
   255 = full). The client recovers it as `u8 / 255`.
-- **Entity `state`**: 0 Dormant, 1 Wander, 2 Investigate, 3 Hunt, 4 Search, 5 Feeding.
+- **Entity `state`**: 0 Dormant, 1 Wander, 2 Investigate, 3 Hunt, 4 Search, 5 Feeding, 6 Winded (hunting, but not
+  charging), 7 Holding, 8 Stunned.
 - **Results `outcome`**: 0 InLobby, 1 Inside, 2 Escaped, 3 Caught, 4 Spectating. 5 Downed is
   reserved, not sent yet.
 - **`seconds_left`** (Results, Escaped): the round time left when that player escaped, in seconds
@@ -306,9 +336,9 @@ have at most 6 rooms of 12 × 12.
 
 Hex bytes in wire order; spaces separate fields.
 
-**Hello** — version 2, token `00..0f`, name `bob`:
+**Hello** — version 3, token `00..0f`, name `bob`:
 
-    01 02 000102030405060708090a0b0c0d0e0f 03 626f62
+    01 03 000102030405060708090a0b0c0d0e0f 03 626f62
 
 **Input** — seq 42, view_tick 16, mx 127, mz −127, yaw 16384, pitch −4096, sprint + interact:
 
@@ -330,10 +360,10 @@ Hex bytes in wire order; spaces separate fields.
 
     8a 00 6869
 
-**Welcome** — ver 2, player 2, tick 300, 30 Hz, 15 Hz, Lobby, seed_lo 1, flicker seed
+**Welcome** — ver 3, player 2, tick 300, 30 Hz, 15 Hz, Lobby, seed_lo 1, flicker seed
 `0xdeadbeef`:
 
-    81 02 02 2c010000 1e 0f 00 01000000 efbeadde
+    81 03 02 2c010000 1e 0f 00 01000000 efbeadde
 
 **MapData** — one part; seed `0x0123456789abcdef`, 4 × 3 cells with rows `####`, `#B.#`, `#E##`,
 and one breaker room (id 0) with its floor at (1, 1), 2 × 1. The runs are 5 `#`, 1 `B`, 1 `.`,
@@ -344,11 +374,12 @@ and one breaker room (id 0) with its floor at (1, 1), 2 × 1. The runs are 5 `#`
     05 23 01 42 01 2e 02 23 01 45 02 23
 
 **Snapshot** — tick 300, Round, 479 s left, light stage 0, breakers 0 and 2 thrown of 3 needed, gate open,
-hold 30, ack 42, stamina 255, one player at (1.50 m, −2.50 m), a feeding entity (`ent_flags` 3,
+hold 30, ack 42, stamina 255, one player at (1.50 m, −2.50 m), held for the first time, half way loose and with 90 ticks
+left, a feeding entity (`ent_flags` 3,
 state 5) at (10 m, −10 m):
 
     82 2c010000 02 df01 00 05 03 01 1e 2a000000 ff 01
-    00 49 00 5802 18fc 0040 00f0
+    00 c9 00 5802 18fc 0040 00f0 01 7f 5a
     03
     05 00 a00f 60f0 0080
 

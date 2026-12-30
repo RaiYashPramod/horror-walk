@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'vitest'
 import { Bytes } from '../src/bytes.ts'
 import { MAX_SIGNAL, decode_client, encode_signal } from '../src/codec.ts'
-import { SIGNAL_BURST, SIGNAL_BURST_BYTES } from '../src/session.ts'
+import { SESSION_VERSION, SIGNAL_BURST, SIGNAL_BURST_BYTES } from '../src/session.ts'
 import type { Outbound, World } from '../src/world.ts'
 import { BINARY, CONTINUATION, frame, serve, until, upgraded, type RawClient } from './net_helpers.ts'
 import {
@@ -108,7 +108,7 @@ describe('the limit', () => {
 describe('over real sockets', () => {
   const join = async (port: number, token: number): Promise<RawClient> => {
     const c = await upgraded(port)
-    c.send(frame(true, BINARY, world_test_hello(2, token, `p${token}`)))
+    c.send(frame(true, BINARY, world_test_hello(SESSION_VERSION, token, `p${token}`)))
     await until(() => c.got.includes(Buffer.from([0x82, 18, 0x81])))
     return c
   }

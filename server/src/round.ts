@@ -142,7 +142,7 @@ export function seconds_left(r: Round): number {
   return div(ROUND_TICKS - r.phase_ticks, TICKS_PER_S)
 }
 
-/** How far the entity has sped up: it follows the lights. */
+/** How soon the entity has its breath back: it follows the lights. */
 export function speed_stage(r: Round): number {
   return r.light_stage
 }

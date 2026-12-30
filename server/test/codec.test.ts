@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import { Bytes, Reader } from '../src/bytes.ts'
 import {
-  BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT, codec_doors, decode_client, encode_event, encode_map_data,
+  BTN_CROUCH, BTN_FLASH, BTN_INTERACT, BTN_SPRINT, BTN_STRUGGLE, codec_doors, decode_client, encode_event,
+  encode_map_data,
   encode_pong, encode_reject, encode_results, encode_roster, encode_snapshot, encode_welcome, from_units,
   stamina_to_u8, to_units, type ClientMsg, type EntitySnap, type GameEvent, type PlayerSnap, type Snapshot,
 } from '../src/codec.ts'
@@ -16,7 +17,7 @@ const INPUT_VECTOR = u8(0x02, 0x2A, 0, 0, 0, 0x10, 0, 0, 0, 0x7F, 0x81, 0x00, 0x
 
 /** A Hello with a `name_len` byte of `declared` followed by `name`. */
 function hello(declared: number, name: Uint8Array): Uint8Array {
-  return u8(0x01, 2, ...Array.from({ length: 16 }, (_, i) => i), declared, ...name)
+  return u8(0x01, 3, ...Array.from({ length: 16 }, (_, i) => i), declared, ...name)
 }
 
 function check_rejected(bytes: Uint8Array): void {
@@ -44,11 +45,12 @@ test('button bits are distinct', () => {
   expect(BTN_CROUCH).toBe(2)
   expect(BTN_INTERACT).toBe(4)
   expect(BTN_FLASH).toBe(8)
+  expect(BTN_STRUGGLE).toBe(16)
 })
 
 test('hello decodes with a 3-byte name', () => {
   const { ver, token, name } = decoded('Hello', hello(3, ascii('bob')))
-  expect(ver).toBe(2)
+  expect(ver).toBe(3)
   expect(token[0]).toBe(0)
   expect(token[15]).toBe(15)
   expect(name).toBe('bob')
@@ -56,7 +58,7 @@ test('hello decodes with a 3-byte name', () => {
 
 // The Hello example in `shared/protocol.md`.
 test('hello wire bytes', () => {
-  const want = [1, 2, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 3, 0x62, 0x6F, 0x62]
+  const want = [1, 3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 3, 0x62, 0x6F, 0x62]
   expect([...hello(3, ascii('bob'))]).toEqual(want)
 })
 
@@ -207,7 +209,9 @@ test('stamina_to_u8 rounds, clamps and maps NaN to 0', () => {
 })
 
 function sample_player(id: number): PlayerSnap {
-  return { id, flags: 0x49, floor: 0, x: 600, z: -1000, yaw: 16384, pitch: -4096 }
+  return {
+    id, flags: 0xC9, floor: 0, x: 600, z: -1000, yaw: 16384, pitch: -4096, grabs: 1, struggle: 127, struggle_left: 90,
+  }
 }
 
 function sample_snapshot(count: number, entity: EntitySnap | null): Snapshot {
@@ -222,13 +226,13 @@ function sample_entity(): EntitySnap {
 }
 
 // Header 19 + 11 per player + ent_flags 1 + entity 8 (if present).
-test('snapshot with 4 players is 72 bytes with the entity and 64 without', () => {
+test('snapshot with 4 players is 84 bytes with the entity and 76 without', () => {
   const with_entity = new Bytes()
   encode_snapshot(with_entity, sample_snapshot(4, sample_entity()))
-  expect(with_entity.len()).toBe(72)
+  expect(with_entity.len()).toBe(84)
   const without = new Bytes()
   encode_snapshot(without, sample_snapshot(4, null))
-  expect(without.len()).toBe(64)
+  expect(without.len()).toBe(76)
 })
 
 // The golden vectors below are the hex examples in `shared/protocol.md`.
@@ -236,9 +240,9 @@ test('snapshot with 4 players is 72 bytes with the entity and 64 without', () =>
 test('welcome wire bytes', () => {
   const out = new Bytes()
   encode_welcome(out, {
-    ver: 2, player_id: 2, tick: 300, tick_hz: 30, snap_hz: 15, phase: 0, seed_lo: 1, flicker_seed: 0xDEADBEEF,
+    ver: 3, player_id: 2, tick: 300, tick_hz: 30, snap_hz: 15, phase: 0, seed_lo: 1, flicker_seed: 0xDEADBEEF,
   })
-  check_wire(out, [0x81, 2, 2, 0x2C, 1, 0, 0, 0x1E, 0x0F, 0, 1, 0, 0, 0, 0xEF, 0xBE, 0xAD, 0xDE])
+  check_wire(out, [0x81, 3, 2, 0x2C, 1, 0, 0, 0x1E, 0x0F, 0, 1, 0, 0, 0, 0xEF, 0xBE, 0xAD, 0xDE])
 })
 
 test('snapshot wire bytes', () => {
@@ -246,7 +250,7 @@ test('snapshot wire bytes', () => {
   encode_snapshot(out, sample_snapshot(1, sample_entity()))
   check_wire(out, [
     0x82, 0x2C, 1, 0, 0, 2, 0xDF, 1, 0, 5, 3, 1, 0x1E, 0x2A, 0, 0, 0, 0xFF, 1,
-    0, 0x49, 0, 0x58, 0x02, 0x18, 0xFC, 0, 0x40, 0, 0xF0,
+    0, 0xC9, 0, 0x58, 0x02, 0x18, 0xFC, 0, 0x40, 0, 0xF0, 1, 0x7F, 0x5A,
     3,
     5, 0, 0xA0, 0x0F, 0x60, 0xF0, 0, 0x80,
   ])

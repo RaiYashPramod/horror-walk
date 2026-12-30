@@ -1,18 +1,26 @@
 # Recorded games
 
-Each `*.bin.gz` is a whole game played by bots on the original server, an earlier implementation that is not in this
-repository: joining, the countdown, the round, the results and 20 ticks of the lobby after them. `recorded.test.ts` plays
-the same messages into this server and compares everything that comes out, so they prove that the rules have not changed.
+Each `*.bin.gz` is a whole game played by bots on this server: joining, the countdown, the round, the results and 20 ticks
+of the lobby after them. `recorded.test.ts` plays the same messages into it again and compares everything that comes out.
+So they prove two things: that a game follows from its seed and its messages alone, and that a change to the server has
+not changed the rules without anybody noticing. They do not prove that the rules are right; the other tests do that.
 
-The program that recorded them was part of the original server and is not kept. A deliberate change to the rules makes these
-games differ; then record new ones in the layout below, or delete them.
+A deliberate change to the rules or to the wire makes these games differ. Then record new ones, in `server/`:
 
-| File | Recorded as | What happens |
+    node test/record.ts
+
+It tries seeds until each game has what the table says, and prints the numbers that go into `recorded.test.ts`.
+
+These were recorded when the chase became a charge with a rest after it, and a grab became a struggle (protocol version 3).
+Those before them came from an earlier implementation of the server that is no longer kept, and proved that this one
+played by the same rules.
+
+| File | Seed | What happens |
 |---|---|---|
-| `solo-escaped` | `steady-1-18` | One player throws two breakers and gets out. |
-| `solo-caught` | `wild-1-9` | One player, with lost and doubled inputs, reconnects and old views, is caught. |
-| `solo-out-of-time` | `late-1-3` | The same from tick 14000 of the round, whose time is up at 14400. |
-| `four-lights-fail` | `late-4-22` | Four players from tick 7000 of the round; the lights fail at 7200. |
+| `solo-escaped` | 1 | One player throws two breakers and gets out. |
+| `solo-caught` | 40 | One player, with lost and doubled inputs, reconnects and old views, is grabbed three times, tears loose twice and is caught. |
+| `solo-out-of-time` | 1 | The same from tick 14000 of the round, whose time is up at 14400. |
+| `four-lights-fail` | 146 | Four players from tick 7000 of the round; the lights fail at 7200. Two struggles are won; some get out and some do not. |
 
 ## Layout
 

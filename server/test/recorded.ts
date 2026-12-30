@@ -5,14 +5,14 @@ import { World, type Outbound } from '../src/world.ts'
 import { check } from './helpers.ts'
 import { some } from './world_helpers.ts'
 
-const OPEN = 1
-const CLOSE = 2
-const MESSAGE = 3
-const STEP = 4
-const SENT = 5
-const STATE = 6
+export const OPEN = 1
+export const CLOSE = 2
+export const MESSAGE = 3
+export const STEP = 4
+export const SENT = 5
+export const STATE = 6
 /** `Round.phase_ticks` was set by hand, to get to the late parts of a round. */
-const JUMP = 7
+export const JUMP = 7
 
 export interface Replayed {
   ticks: number
@@ -21,13 +21,16 @@ export interface Replayed {
   bytes: number
   most_thrown: number
   most_light_stage: number
+  /** The most often that anybody was grabbed, and how often somebody tore loose. */
+  most_grabs: number
+  freed: number
   phases: Set<Phase>
   outcomes: Set<Outcome>
 }
 
 const f32_bits = new DataView(new ArrayBuffer(4))
 
-function bits(x: number): number {
+export function bits(x: number): number {
   f32_bits.setFloat32(0, x)
   return f32_bits.getUint32(0)
 }
@@ -47,7 +50,8 @@ export function replay(recording: Uint8Array): Replayed {
   const seed = u64()
   const w = World.new(seed, u64())
   const seen: Replayed = {
-    ticks: 0, messages: 0, bytes: 0, most_thrown: 0, most_light_stage: 0, phases: new Set(), outcomes: new Set(),
+    ticks: 0, messages: 0, bytes: 0, most_thrown: 0, most_light_stage: 0, most_grabs: 0, freed: 0,
+    phases: new Set(), outcomes: new Set(),
   }
   let out: Outbound[] = []
   const expect_sent = (): void => {
@@ -92,12 +96,17 @@ export function replay(recording: Uint8Array): Replayed {
       w.on_message(conn, block(), now, out)
     } else if (kind === STEP) {
       out = []
+      const held = w.players.filter((p) => p.held !== null)
       w.step(out)
+      seen.freed += held.filter((p) => p.held === null && p.outcome === 'Inside').length
       seen.ticks += 1
       seen.most_thrown = Math.max(seen.most_thrown, w.round.thrown.toString(2).replaceAll('0', '').length)
       seen.most_light_stage = Math.max(seen.most_light_stage, w.round.light_stage)
       seen.phases.add(w.round.phase)
-      for (const p of w.players) seen.outcomes.add(p.outcome)
+      for (const p of w.players) {
+        seen.outcomes.add(p.outcome)
+        seen.most_grabs = Math.max(seen.most_grabs, p.grabs)
+      }
     } else if (kind === JUMP) {
       w.round.phase_ticks = u32()
     } else if (kind === SENT) {

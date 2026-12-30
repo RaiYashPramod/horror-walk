@@ -8,6 +8,7 @@ export const BTN_SPRINT = 1
 export const BTN_CROUCH = 2
 export const BTN_INTERACT = 4
 export const BTN_FLASH = 8
+export const BTN_STRUGGLE = 16
 
 const MAX_NAME = 16
 const MAX_AXIS = 127
@@ -73,6 +74,11 @@ export interface PlayerSnap {
   z: number
   yaw: number
   pitch: number
+  /** Times the entity has had hold of them this round. */
+  grabs: number
+  /** 0..255: how far they have got with tearing loose, and the ticks left for it. Both 0 unless they are held. */
+  struggle: number
+  struggle_left: number
 }
 
 export interface EntitySnap {
@@ -267,6 +273,9 @@ export function encode_snapshot(out: Bytes, s: Snapshot): void {
     out.push_i16_le(p.z)
     out.push_u16_le(p.yaw)
     out.push_i16_le(p.pitch)
+    out.push_byte(p.grabs)
+    out.push_byte(p.struggle)
+    out.push_byte(p.struggle_left)
   }
   const e = s.entity
   if (e !== null) {

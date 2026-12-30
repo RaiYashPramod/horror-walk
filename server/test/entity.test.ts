@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import {
-  entity_confirm_grab, entity_reject_grab, entity_spawn, entity_step, entity_wire, type EntState, type Entity, type Seen,
+  ENTITY_CHARGE_TICKS, entity_confirm_grab, entity_hold, entity_reject_grab, entity_spawn, entity_step, entity_stun,
+  entity_wire, type EntState, type Entity, type Seen,
 } from '../src/entity.ts'
 import { blocked, cell_of, dist, line_clear, type MallMap, type Vec2 } from '../src/map.ts'
 import { generate_maze } from '../src/maze.ts'
@@ -25,12 +26,11 @@ function entity_test_run(e: Entity, m: MallMap, ticks: number): void {
 }
 
 test("entity states have the protocol's wire bytes", () => {
-  expect(entity_wire('Dormant')).toBe(0)
-  expect(entity_wire('Wander')).toBe(1)
-  expect(entity_wire('Investigate')).toBe(2)
-  expect(entity_wire('Hunt')).toBe(3)
-  expect(entity_wire('Search')).toBe(4)
-  expect(entity_wire('Feeding')).toBe(5)
+  const states: EntState[] = ['Dormant', 'Wander', 'Investigate', 'Hunt', 'Search', 'Feeding']
+  expect(states.map((state) => entity_wire({ state, charge: 1 }))).toEqual([0, 1, 2, 3, 4, 5])
+  // Hunting, it charges or is out of breath.
+  expect(entity_wire({ state: 'Hunt', charge: 0 })).toBe(6)
+  expect([entity_wire({ state: 'Holding', charge: 0 }), entity_wire({ state: 'Stunned', charge: 0 })]).toEqual([7, 8])
 })
 
 test('stays dormant for 1799 quiet ticks and wanders at 1800', () => {
@@ -154,16 +154,89 @@ test('seeing a player starts a hunt within one tick, for the nearest one', () =>
   }
 })
 
-test('hunt speed is 4.0, 4.4 and 4.8 by stage', () => {
-  const m = entity_test_hall()
-  const at = entity_test_mid(20, 4)
-  const players = [entity_test_seen(1, entity_test_mid(20, 36))]
-  for (const [stage, metres] of [[0, 4], [1, 4.4], [2, 4.8], [255, 4.8]] as const) {
-    const e = entity_test_at(m, at, 'Wander')
-    for (let i = 0; i < 30; i++) entity_step(e, m, players, [], 200, stage, MAP_TEST_OPEN)
-    expect(Math.abs(dist(at, e.pos) - metres)).toBeLessThanOrEqual(0.05)
-    // Straight ahead along +z.
+/** Metres it goes in each tick with a player in sight, straight ahead and out of reach, from the one that sees them on. */
+function entity_test_paces(stage: number, ticks: number): number[] {
+  const m = entity_test_map(8, 200, [])
+  const e = entity_test_at(m, entity_test_mid(4, 4), 'Wander')
+  return Array.from({ length: ticks }, () => {
+    const from = e.pos
+    entity_step(e, m, [entity_test_seen(1, spot(from.x, from.z + 8))], [], 200, stage, MAP_TEST_OPEN)
     expect(e.yaw).toBe(0)
+    return dist(from, e.pos) * 30
+  })
+}
+
+/** The lengths of the runs of one speed in `paces`, with that speed. */
+function entity_test_spells(paces: readonly number[]): [metres_per_s: number, ticks: number][] {
+  const spells: [number, number][] = []
+  for (const pace of paces) {
+    const v = Math.round(pace * 10) / 10
+    const last = spells.at(-1)
+    if (last?.[0] === v) last[1] += 1
+    else spells.push([v, 1])
+  }
+  return spells
+}
+
+test('it charges at 5 m/s for 120 ticks and then goes at 2 m/s for 150, 120 or 90 by stage, over and over', () => {
+  for (const [stage, rest] of [[0, 150], [1, 120], [2, 90], [255, 90]] as const) {
+    expect(entity_test_spells(entity_test_paces(stage, 2 * (120 + rest)))).toEqual([[5, 120], [2, rest], [5, 120], [2, rest]])
+  }
+})
+
+test('with its breath back it charges only at somebody it sees', () => {
+  const m = entity_test_map(40, 60, [])
+  const e = entity_test_at(m, entity_test_mid(20, 4), 'Hunt')
+  e.winded = 3
+  e.lost_ticks = 1
+  e.last_seen = entity_test_mid(20, 50)
+  for (let i = 0; i < 20; i++) {
+    entity_test_step(e, m, [], [], 200)
+    expect([e.state, e.charge]).toEqual(['Hunt', 0])
+  }
+  entity_test_step(e, m, [entity_test_seen(1, entity_test_mid(20, 40))], [], 200)
+  expect(e.charge).toBe(ENTITY_CHARGE_TICKS)
+})
+
+test('losing its prey does not give it its breath back: seen again too soon, it follows slowly', () => {
+  const m = entity_test_hall()
+  const e = entity_test_at(m, entity_test_mid(20, 4), 'Wander')
+  const { id, st } = entity_test_seen(1, entity_test_mid(20, 57))
+  const prey = [{ id, st: { ...st, flashlight: true } }]
+  for (let i = 0; i <= ENTITY_CHARGE_TICKS; i++) entity_test_step(e, m, prey, [], 200)
+  expect([e.charge, e.winded]).toEqual([0, 150])
+  entity_test_run(e, m, 60)
+  expect(e.state).toBe('Search')
+  const seen = [entity_test_seen(1, spot(e.pos.x + 1.4, e.pos.z))]
+  for (let i = 0; i < 89; i++) {
+    seen[0] = entity_test_seen(1, spot(e.pos.x + 1.4, e.pos.z))
+    entity_test_step(e, m, seen, [], 200)
+    expect([e.state, e.charge]).toEqual(['Hunt', 0])
+  }
+  entity_test_step(e, m, seen, [], 200)
+  expect(e.charge).toBe(ENTITY_CHARGE_TICKS)
+})
+
+test('holding somebody it does nothing else; stunned it stands for 120 ticks, and then searches where it is', () => {
+  const m = entity_test_hall()
+  const pos = entity_test_mid(20, 10)
+  const e = entity_test_at(m, pos, 'Hunt')
+  const others = [entity_test_seen(3, entity_test_mid(20, 11)), entity_test_seen(4, entity_test_mid(21, 11))]
+  const noise: Noise = { pos: entity_test_mid(20, 30), radius: 30 }
+  entity_hold(e, 3, entity_test_mid(20, 8))
+  expect(e.yaw).toBe(32768)
+  for (let i = 0; i < 300; i++) expect(entity_test_step(e, m, others, [noise], 200)).toBeNull()
+  expect([e.state, e.prey, e.pos]).toEqual(['Holding', 3, pos])
+  entity_stun(e)
+  for (let i = 0; i < 119; i++) {
+    expect(entity_test_step(e, m, others, [noise], 200)).toBeNull()
+    expect([e.state, e.pos]).toEqual(['Stunned', pos])
+  }
+  entity_test_step(e, m, [], [], 200)
+  expect([e.state, e.pos, e.last_seen]).toEqual(['Search', pos, pos])
+  for (let i = 0; i < 200; i++) {
+    entity_test_run(e, m, 1)
+    expect(dist(e.target, pos)).toBeLessThanOrEqual(6 + 0.36)
   }
 })
 
@@ -431,7 +504,7 @@ function entity_test_trace(seed: bigint): Vec2[] {
     const prev = e.pos
     if (entity_step(e, m, players, noises, t, 2, MAP_TEST_OPEN).grabbed !== null) entity_confirm_grab(e)
     check(!blocked(m, cell_of(m, e.pos), MAP_TEST_OPEN), `in a wall at tick ${t}`)
-    check(dist(prev, e.pos) <= 4.8 / 30 + 0.001, `too fast at tick ${t}`)
+    check(dist(prev, e.pos) <= 5 / 30 + 0.001, `too fast at tick ${t}`)
     trace.push(e.pos)
   }
   return trace

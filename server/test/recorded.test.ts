@@ -1,5 +1,6 @@
-// Whole games recorded from the original server, played again here. Every message to every client
-// has to be the same to the byte, and after every tick every position the same to the bit.
+// Whole games recorded from this server by `record.ts`, played again. Every message to every client has to be the same to
+// the byte, and after every tick every position the same to the bit: the same inputs give the same game, and no change to
+// the rules goes unnoticed.
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { expect, test } from 'vitest'
@@ -12,20 +13,20 @@ const PHASES = ['Countdown', 'Lobby', 'Results', 'Round']
 
 test.each([
   {
-    name: 'solo-escaped', ticks: 1116, messages: 574, bytes: 22859, most_thrown: 2, most_light_stage: 0,
-    outcomes: ['Escaped', 'InLobby', 'Inside'],
+    name: 'solo-escaped', ticks: 1417, messages: 723, bytes: 30884, most_thrown: 2, most_light_stage: 0,
+    most_grabs: 0, freed: 0, outcomes: ['Escaped', 'InLobby', 'Inside'],
   },
   {
-    name: 'solo-caught', ticks: 1151, messages: 611, bytes: 27461, most_thrown: 1, most_light_stage: 0,
-    outcomes: ['Caught', 'InLobby', 'Inside'],
+    name: 'solo-caught', ticks: 1372, messages: 668, bytes: 33704, most_thrown: 1, most_light_stage: 0,
+    most_grabs: 3, freed: 2, outcomes: ['Caught', 'InLobby', 'Inside'],
   },
   {
-    name: 'solo-out-of-time', ticks: 1026, messages: 562, bytes: 30053, most_thrown: 1, most_light_stage: 0,
-    outcomes: ['Caught', 'InLobby', 'Inside'],
+    name: 'solo-out-of-time', ticks: 1020, messages: 510, bytes: 24394, most_thrown: 1, most_light_stage: 0,
+    most_grabs: 0, freed: 0, outcomes: ['Caught', 'InLobby', 'Inside'],
   },
   {
-    name: 'four-lights-fail', ticks: 1591, messages: 3352, bytes: 275362, most_thrown: 3, most_light_stage: 1,
-    outcomes: ['Caught', 'Escaped', 'InLobby', 'Inside'],
+    name: 'four-lights-fail', ticks: 2240, messages: 4566, bytes: 381932, most_thrown: 3, most_light_stage: 1,
+    most_grabs: 3, freed: 2, outcomes: ['Caught', 'Escaped', 'InLobby', 'Inside'],
   },
 ])('recorded: $name goes as it was recorded', ({ name, outcomes, ...counts }) => {
   const { phases, outcomes: had, ...rest } = replay(recording(name))

@@ -11,7 +11,7 @@ import {
   BREAKER_HOLD, RESULTS_TICKS, ROUND_TICKS, request_start, round_doors, type Outcome, type Phase,
 } from '../src/round.ts'
 import type { Noise } from '../src/senses.ts'
-import { session_name } from '../src/session.ts'
+import { SESSION_VERSION, session_name } from '../src/session.ts'
 import {
   WORLD_ALIVE, WORLD_CAUGHT, WORLD_CONNECTED, WORLD_ESCAPED, World, world_derive, world_judge_grab, world_lobby_count,
   world_move_players, world_seen, type Outbound,
@@ -45,7 +45,7 @@ test('world: hello brings Welcome, Roster and MapData', () => {
     {
       kind: 'Welcome',
       w: {
-        ver: 2, player_id: 0, tick: 3, tick_hz: 30, snap_hz: 15, phase: 0, seed_lo: 0,
+        ver: 3, player_id: 0, tick: 3, tick_hz: 30, snap_hz: 15, phase: 0, seed_lo: 0,
         flicker_seed: low_half(world_derive(7n, 0n)),
       },
     },
@@ -87,7 +87,7 @@ test("world: Welcome carries the low half of the maze's seed", () => {
 
 test('world: another version is rejected', () => {
   const w = world_test_new()
-  for (const [conn, ver] of [[3, 1], [4, 3]] as const) {
+  for (const [conn, ver] of [[3, 1], [4, 2], [5, 4]] as const) {
     w.on_open(conn)
     expect(world_test_rejected(world_test_send(w, conn, world_test_hello(ver, 9, 'x')), conn)).toBe(2)
   }
@@ -95,8 +95,8 @@ test('world: another version is rejected', () => {
 })
 
 test('world: a malformed hello is rejected', () => {
-  const long = world_test_hello(2, 1, '0123456789abcdefg')
-  const not_utf8 = world_test_hello(2, 1, 'ab')
+  const long = world_test_hello(SESSION_VERSION, 1, '0123456789abcdefg')
+  const not_utf8 = world_test_hello(SESSION_VERSION, 1, 'ab')
   not_utf8[19] = 0xff
   const w = world_test_new()
   for (const [i, bad] of [long, not_utf8, [1]].entries()) {
@@ -144,7 +144,7 @@ test("world: a live token's player is taken over by the newer connection", () =>
 test('world: a token differing in its last byte is another player', () => {
   const w = world_test_new()
   world_test_join(w, 1, 1)
-  const other = world_test_hello(2, 1, 'x')
+  const other = world_test_hello(SESSION_VERSION, 1, 'x')
   other[17] = 2
   w.on_open(2)
   expect(world_test_kinds(world_test_send(w, 2, other), 2)).toBe('WRM')
@@ -156,13 +156,13 @@ test('world: a connection cannot take two places, but may repeat its hello', () 
   world_test_join(w, 1, 1)
   // Nothing back, to anyone, however often it is said.
   world_test_join(w, 2, 2)
-  for (let i = 0; i < 20; i++) expect(world_test_send(w, 1, world_test_hello(2, 1, 'new'))).toEqual([])
+  for (let i = 0; i < 20; i++) expect(world_test_send(w, 1, world_test_hello(SESSION_VERSION, 1, 'new'))).toEqual([])
   expect(w.players.length).toBe(2)
   expect([w.players[0]!.conn, w.players[0]!.name]).toEqual([1, 'p1'])
   // Neither a new token nor someone else's.
-  expect(world_test_closed(world_test_send(w, 1, world_test_hello(2, 3, 'x')), 1)).toBe(1008)
+  expect(world_test_closed(world_test_send(w, 1, world_test_hello(SESSION_VERSION, 3, 'x')), 1)).toBe(1008)
   expect(world_test_join(w, 3, 1)).toBe(0)
-  expect(world_test_closed(world_test_send(w, 3, world_test_hello(2, 2, 'x')), 3)).toBe(1008)
+  expect(world_test_closed(world_test_send(w, 3, world_test_hello(SESSION_VERSION, 2, 'x')), 3)).toBe(1008)
   expect(w.players.length).toBe(2)
   expect(w.players[1]!.conn).toBe(2)
 })
@@ -177,7 +177,7 @@ test('world: anything before hello closes the connection, and nothing after that
     expect(out.length).toBe(1)
     expect(out[0]!.bytes.len()).toBe(0)
     expect(world_test_closed(out, conn)).toBe(1008)
-    expect(world_test_send(w, conn, world_test_hello(2, 1, 'late'))).toEqual([])
+    expect(world_test_send(w, conn, world_test_hello(SESSION_VERSION, 1, 'late'))).toEqual([])
   }
   expect(w.players).toEqual([])
   expect(w.round.phase).toBe('Lobby')
@@ -268,7 +268,7 @@ test('world: extreme and malformed messages through every phase never trap or le
     // Tokens are not tied to connections, so takeovers and second places happen.
     const token = world_test_rand(rng, 6)
     const msg: number[] = pick < 3
-      ? [...world_test_hello(2, token, names[pick]!)]
+      ? [...world_test_hello(SESSION_VERSION, token, names[pick]!)]
       : pick === 3
         ? [4]
         : [...world_test_input(
@@ -484,8 +484,9 @@ test('world: a lone player who escapes ends the round with the score for it', ()
   expect(world_test_results(out, 1)).toEqual({ rows: [{ id: 0, outcome: 2, seconds_left: 480 }], team_score: 580 })
 })
 
-test('world: a grab catches, and the caught player is out', () => {
+test('world: a grab after the last escape catches, and the caught player is out', () => {
   const w = world_test_round(2)
+  w.players[0]!.grabs = 2
   const prey_at = world_test_mid(5, 30)
   w.players[0]!.st.pos = prey_at
   world_test_hunter(w, spot(prey_at.x, prey_at.z - 0.8))
@@ -513,6 +514,7 @@ function world_test_stale_view(w: World, prey_at: Vec2): number {
 
 test("world: no grab while the prey's own view has the entity 3 m away", () => {
   const w = world_test_round(2)
+  w.players[0]!.grabs = 2
   const prey_at = world_test_mid(5, 30)
   w.players[0]!.st.pos = prey_at
   world_test_hunter(w, spot(prey_at.x, prey_at.z - 0.8))
@@ -539,6 +541,7 @@ test("world: no grab while the prey's own view has the entity 3 m away", () => {
 test('world: a player looking three ticks back is grabbed as soon as one looking at now', () => {
   const w = world_test_round(2)
   const prey_at = world_test_mid(5, 30)
+  w.players[0]!.grabs = 2
   w.players[0]!.st.pos = prey_at
   world_test_steps(w, 3)
   world_test_hunter(w, spot(prey_at.x, prey_at.z - 0.8))
@@ -562,6 +565,7 @@ function world_test_ancient(hide: boolean): number {
   const p = w.players[0]!
   const start = world_test_mid(5, 30)
   p.st.pos = start
+  p.grabs = 2
   world_test_hunter(w, spot(start.x, start.z - 0.6))
   for (let tick = 1; tick <= 60; tick++) {
     if (hide) history_record(w.hist, w.tick + 1 - 9, spot(p.st.pos.x, p.st.pos.z - 3), [])
@@ -656,6 +660,7 @@ function world_test_photo_finish(walk: boolean): Outcome {
   w.round.exit_open = true
   const prey_at = spot(2.75, 9.96)
   w.players[0]!.st.pos = prey_at
+  w.players[0]!.grabs = 2
   world_test_hunter(w, spot(prey_at.x, prey_at.z - 0.7))
   const e = world_test_entity(w)
   history_record(w.hist, w.tick, e.pos, [])
@@ -1094,9 +1099,9 @@ test('world: everyone is told the clean name, on joining and on coming back', ()
   const w = world_test_new()
   world_test_join(w, 1, 1)
   w.on_open(2)
-  const out = world_test_send(w, 2, world_test_hello(2, 2, '\u{202e} \n'))
+  const out = world_test_send(w, 2, world_test_hello(SESSION_VERSION, 2, '\u{202e} \n'))
   expect(world_test_rosters(out, 1).at(-1)![1]!.name).toBe('Player-2')
   w.on_open(3)
-  const back = world_test_send(w, 3, world_test_hello(2, 2, 'b\u{0}o\n'))
+  const back = world_test_send(w, 3, world_test_hello(SESSION_VERSION, 2, 'b\u{0}o\n'))
   expect(world_test_rosters(back, 1).at(-1)![1]!.name).toBe('bo')
 })

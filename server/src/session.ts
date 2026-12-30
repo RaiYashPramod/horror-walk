@@ -17,7 +17,7 @@ import {
   world_send_events, world_spawn_point, type Outbound, type Player, type World,
 } from './world.ts'
 
-const SESSION_VERSION = 2
+export const SESSION_VERSION = 3
 const SESSION_TICK_HZ = 30
 const SESSION_SNAP_HZ = 15
 export const SESSION_MAX_PLAYERS = 4
@@ -98,7 +98,7 @@ export function session_on_message(
   }
   switch (msg.kind) {
     case 'Input':
-      world_queue_input(at(w.players, i), msg.inp)
+      world_queue_input(at(w.players, i), msg.inp, w.tick)
       break
     case 'Ping': {
       const ms = now_ns > w.start_ns ? (now_ns - w.start_ns) / 1_000_000n : 0n
@@ -158,10 +158,10 @@ function world_relay_signal(w: World, p: Player, to: number, payload: Uint8Array
 }
 
 /** Stale and repeated inputs are ignored; a full queue loses its oldest. */
-function world_queue_input(p: Player, inp: Input): void {
+function world_queue_input(p: Player, inp: Input, now: number): void {
   if (inp.seq <= p.accepted_seq) return
   p.accepted_seq = inp.seq
-  if (p.queue.length >= SESSION_QUEUE) world_discard_oldest(p)
+  if (p.queue.length >= SESSION_QUEUE) world_discard_oldest(p, now)
   p.queue.push(inp)
 }
 
@@ -292,7 +292,7 @@ function world_join(w: World, conn: number, id: number, token: Uint8Array, name:
     id, conn, token, name, st,
     outcome: late ? 'Spectating' : 'InLobby',
     seconds_left: 0, hold: 0, silent: 0, queue: [], accepted_seq: 0, last_seq: 0, last_view: w.tick, gone_ticks: 0,
-    interact_held: false, press_owed: false, allowance: WORLD_ALLOWANCE,
+    interact_held: false, press_owed: false, struggle_down: false, grabs: 0, held: null, immune: 0, allowance: WORLD_ALLOWANCE,
     signal_messages: SIGNAL_BURST, signal_bytes: SIGNAL_BURST_BYTES, signal_tick: w.tick,
   })
 }

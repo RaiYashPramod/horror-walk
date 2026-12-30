@@ -13,19 +13,21 @@ import { hears, sees, type Noise } from './senses.ts'
 /** Steps from cell to cell between where it appears and the lobby, at the least. */
 const ENTITY_SPAWN_STEPS = 40
 /** Only a noise carrying further than this ends the dormancy, as does this round tick. */
-const ENTITY_WAKE_RADIUS = 6
+export const ENTITY_WAKE_RADIUS = 6
 const ENTITY_WAKE_TICK = 1800
-/** Metres per second; hunting speeds up with the round's speed stage. */
+/** Metres per second. A hunt is a charge, then a while out of breath, then a charge again if it has somebody in sight. */
 const ENTITY_WANDER = f(1.6)
 const ENTITY_INVESTIGATE = f(2.4)
 const ENTITY_SEARCH = f(2.4)
-const ENTITY_HUNT_0 = 4
-const ENTITY_HUNT_1 = f(4.4)
-const ENTITY_HUNT_2 = f(4.8)
+export const ENTITY_CHARGE = 5
+export const ENTITY_WINDED = 2
+export const ENTITY_CHARGE_TICKS = 120
+/** How long it is out of breath, by the round's speed stage. */
+export const ENTITY_WINDED_TICKS = [150, 120, 90] as const
 const ENTITY_WAIT_TICKS = 90
 const ENTITY_REPATH_TICKS = 6
-const ENTITY_LOST_TICKS = 60
-const ENTITY_SEARCH_TICKS = 240
+export const ENTITY_LOST_TICKS = 60
+export const ENTITY_SEARCH_TICKS = 240
 /** Metres around the last sighting that a search covers. */
 const ENTITY_SEARCH_RADIUS = 6
 /** Random points tried for one that is open and in the circle, before going back to the middle. */
@@ -35,11 +37,14 @@ export const ENTITY_GRAB_TICKS = 9
 /** No grab before this round tick. */
 const ENTITY_GRACE_TICK = 150
 const ENTITY_FEED_TICKS = 120
+/** How long it stands there once somebody has torn loose. */
+export const ENTITY_STUN_TICKS = 120
 /** Metres within which a waypoint counts as reached, to absorb rounding. */
 const ENTITY_ARRIVE = f(0.0001)
 const U32_MAX = 0xffffffff
 
-export type EntState = 'Dormant' | 'Wander' | 'Investigate' | 'Hunt' | 'Search' | 'Feeding'
+/** In `Holding` it has hold of its prey, and in `Stunned` it has just lost hold of them. */
+export type EntState = 'Dormant' | 'Wander' | 'Investigate' | 'Hunt' | 'Search' | 'Feeding' | 'Holding' | 'Stunned'
 
 export interface Entity {
   state: EntState
@@ -62,7 +67,7 @@ export interface Entity {
   path_hold: number
   /** Path searches made so far. */
   searches: number
-  /** Ticks in the current state (Search and Feeding are timed by it). */
+  /** Ticks in the current state (Search, Feeding and Stunned are timed by it). */
   state_ticks: number
   /** Investigate: ticks spent at the noise, or failing to find a way to it. */
   wait_ticks: number
@@ -71,6 +76,10 @@ export interface Entity {
   last_seen: Vec2
   lost_ticks: number
   grab_ticks: number
+  /** Hunt: ticks left of the charge it is in, this one included. */
+  charge: number
+  /** Ticks until it has its breath back. Losing the prey does not give it back any sooner. */
+  winded: number
   rng: Rng
 }
 
@@ -89,12 +98,14 @@ export interface EntityOut {
 }
 
 const ENTITY_WIRE: Readonly<Record<EntState, number>> = {
-  Dormant: 0, Wander: 1, Investigate: 2, Hunt: 3, Search: 4, Feeding: 5,
+  Dormant: 0, Wander: 1, Investigate: 2, Hunt: 3, Search: 4, Feeding: 5, Holding: 7, Stunned: 8,
 }
+/** Hunting, but not charging. */
+const ENTITY_WIRE_WINDED = 6
 
 /** The Snapshot entity `state` byte of `shared/protocol.md`. */
-export function entity_wire(s: EntState): number {
-  return ENTITY_WIRE[s]
+export function entity_wire(e: Readonly<Pick<Entity, 'state' | 'charge'>>): number {
+  return e.state === 'Hunt' && e.charge === 0 ? ENTITY_WIRE_WINDED : ENTITY_WIRE[e.state]
 }
 
 /** splitmix64, the same as the maze's; `maze_pick` is `entity_rand(mut rng) % n`. */
@@ -149,6 +160,8 @@ export function entity_spawn(m: MallMap, players: readonly Seen[], seed: bigint,
     last_seen: pos,
     lost_ticks: 0,
     grab_ticks: 0,
+    charge: 0,
+    winded: 0,
     rng,
   }
 }
@@ -172,6 +185,16 @@ export function entity_step(
     if (e.state_ticks >= ENTITY_FEED_TICKS) entity_enter(e, 'Wander')
     return out
   }
+  // Until the caller says how that ended.
+  if (e.state === 'Holding') return out
+  if (e.state === 'Stunned') {
+    if (e.state_ticks < ENTITY_STUN_TICKS) return out
+    // Round where it lost them.
+    entity_enter(e, 'Search')
+    e.last_seen = e.pos
+    entity_head_for(e, e.pos)
+    return out
+  }
   if (e.state === 'Dormant') {
     const noise = entity_loudest(e.pos, m, noises, doors)
     if (noise !== null && noise.radius > ENTITY_WAKE_RADIUS) {
@@ -184,7 +207,8 @@ export function entity_step(
   } else {
     entity_perceive(e, m, players, noises, doors)
   }
-  entity_act(e, m, speed_stage, doors)
+  entity_breathe(e, speed_stage)
+  entity_act(e, m, doors)
   if (e.state === 'Hunt') out.grabbed = entity_grab(e, m, players, round_tick, doors)
   return out
 }
@@ -192,6 +216,18 @@ export function entity_step(
 /** The caller accepts the reported grab: the entity feeds. */
 export function entity_confirm_grab(e: Entity): void {
   entity_enter(e, 'Feeding')
+}
+
+/** The caller accepts the reported grab, but the prey at `at` is not caught yet: it has hold of them, and does nothing else. */
+export function entity_hold(e: Entity, prey: number, at: Vec2): void {
+  entity_enter(e, 'Holding')
+  e.prey = prey
+  e.yaw = entity_yaw(f(at.x - e.pos.x), f(at.z - e.pos.z))
+}
+
+/** Whom it was holding has torn loose. */
+export function entity_stun(e: Entity): void {
+  entity_enter(e, 'Stunned')
 }
 
 /** The caller refuses the reported grab: the hunt goes on and the count starts again. */
@@ -206,6 +242,7 @@ export function entity_enter(e: Entity, state: EntState): void {
   e.wait_ticks = 0
   e.lost_ticks = 0
   e.grab_ticks = 0
+  e.charge = 0
   e.repath_in = 0
   e.prey = null
   e.path.length = 0
@@ -294,19 +331,35 @@ function entity_perceive(
   if (n !== null && (e.state !== 'Investigate' || entity_arrived(e) || n.radius >= e.heard)) entity_investigate(e, n)
 }
 
-function entity_speed(state: EntState, speed_stage: number): number {
-  switch (state) {
+/**
+ * Spends this tick's breath. It charges for as long as that lasts, seen or not, is then out of breath, and charges again
+ * once it is not and has its prey in sight. A charge that ends because the prey is lost leaves it with its breath.
+ */
+function entity_breathe(e: Entity, speed_stage: number): void {
+  if (e.charge > 0) {
+    e.charge -= 1
+    if (e.charge === 0) e.winded = at(ENTITY_WINDED_TICKS, Math.min(speed_stage, ENTITY_WINDED_TICKS.length - 1))
+  } else if (e.winded > 0) {
+    e.winded -= 1
+  }
+  if (e.state === 'Hunt' && e.lost_ticks === 0 && e.charge === 0 && e.winded === 0) e.charge = ENTITY_CHARGE_TICKS
+}
+
+function entity_speed(e: Entity): number {
+  switch (e.state) {
     case 'Wander': return ENTITY_WANDER
     case 'Investigate': return ENTITY_INVESTIGATE
     case 'Search': return ENTITY_SEARCH
-    case 'Hunt': return speed_stage === 0 ? ENTITY_HUNT_0 : speed_stage === 1 ? ENTITY_HUNT_1 : ENTITY_HUNT_2
-    case 'Dormant': return 0
-    case 'Feeding': return 0
+    case 'Hunt': return e.charge > 0 ? ENTITY_CHARGE : ENTITY_WINDED
+    case 'Dormant':
+    case 'Feeding':
+    case 'Holding':
+    case 'Stunned': return 0
   }
 }
 
 /** Runs the current state's timers, picks its target and moves. */
-function entity_act(e: Entity, m: MallMap, speed_stage: number, doors: Doors): void {
+function entity_act(e: Entity, m: MallMap, doors: Doors): void {
   if (e.state === 'Search' && e.state_ticks >= ENTITY_SEARCH_TICKS) entity_enter(e, 'Wander')
   e.path_hold = Math.max(e.path_hold - 1, 0)
   let arrived = entity_arrived(e)
@@ -330,7 +383,7 @@ function entity_act(e: Entity, m: MallMap, speed_stage: number, doors: Doors): v
     e.repath_in -= 1
   }
   // Before the search, which may change the state.
-  const speed = entity_speed(e.state, speed_stage)
+  const speed = entity_speed(e)
   if (e.need_path && (e.state === 'Hunt' || e.path_hold === 0)) entity_search_path(e, m, doors)
   entity_walk(e, f(speed * DT))
 }

@@ -11,6 +11,7 @@ import { parse_map, type MallMap, type Vec2 } from '../src/map.ts'
 import { maze_pick as world_test_rand } from '../src/maze.ts'
 import { Trap } from '../src/num.ts'
 import { request_start } from '../src/round.ts'
+import { SESSION_VERSION } from '../src/session.ts'
 import { World, world_line_up, world_lobby_count, world_send_events, type Outbound } from '../src/world.ts'
 import { MAP_TEST_OPEN, at as spot, check } from './helpers.ts'
 
@@ -116,6 +117,7 @@ function world_test_snapshot(r: Reader): Snapshot {
   }
   const players = Array.from({ length: u8(r) }, (): PlayerSnap => ({
     id: u8(r), flags: u8(r), floor: u8(r), x: i16(r), z: i16(r), yaw: u16(r), pitch: i16(r),
+    grabs: u8(r), struggle: u8(r), struggle_left: u8(r),
   }))
   const ent_flags = u8(r)
   let entity: EntitySnap | null = null
@@ -224,7 +226,7 @@ export function world_test_send(w: World, conn: number, payload: ArrayLike<numbe
 /** Opens `conn` and says Hello with a token of sixteen `token` bytes. */
 export function world_test_knock(w: World, conn: number, token: number): Outbound[] {
   w.on_open(conn)
-  return world_test_send(w, conn, world_test_hello(2, token, `p${token}`))
+  return world_test_send(w, conn, world_test_hello(SESSION_VERSION, token, `p${token}`))
 }
 
 /** As `world_test_knock`, checking that it is let in; returns the player id. */
