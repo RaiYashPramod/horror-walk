@@ -10,6 +10,7 @@ import { C_SIGNAL, MAX_SIGNAL } from './codec.ts'
 import { DEFAULT_ADMISSION, type Admission } from './config.ts'
 import { STUN_ONLY, type IceSource } from './ice.ts'
 import { LogGate, type Log } from './log.ts'
+import type { GameStatus } from './status.ts'
 import { open_static } from './static.ts'
 
 /** Game connections and static file requests share these. */
@@ -87,6 +88,8 @@ export interface NetOptions {
   admission?: Admission | undefined
   /** Answers `/ice`. */
   ice?: IceSource | undefined
+  /** Answers `/status`. */
+  status: () => GameStatus
   log: Log
   now: () => bigint
   /** Called when there is an event to take. */
@@ -275,7 +278,7 @@ export class Net {
       return
     }
     c.answered = true
-    const served = path === '/ice' ? this.serve_ice(c) : this.serve_file(c, path)
+    const served = path === '/ice' ? this.serve_ice(c) : path === '/status' ? this.serve_status(c) : this.serve_file(c, path)
     served.catch(() => c.socket.destroy())
   }
 
@@ -344,7 +347,17 @@ export class Net {
 
   /** The STUN and TURN servers for voice, as `RTCPeerConnection` takes them. Nobody may keep it: the logins run out. */
   private async serve_ice(c: Conn): Promise<void> {
-    const body = JSON.stringify({ iceServers: await (this.opts.ice ?? STUN_ONLY)() })
+    await this.serve_json(c, { iceServers: await (this.opts.ice ?? STUN_ONLY)() })
+  }
+
+  /** How the game stands, for whoever has not joined. Async, so that a world that throws costs this request only. */
+  private async serve_status(c: Conn): Promise<void> {
+    await this.serve_json(c, this.opts.status())
+  }
+
+  /** What is only true now, so nobody may keep it. */
+  private async serve_json(c: Conn, what: unknown): Promise<void> {
+    const body = JSON.stringify(what)
     const head = response_head('200 OK', 'application/json', Buffer.byteLength(body), 'Cache-Control: no-store\r\n')
     await write(c.socket, head + body)
     this.end_response(c)

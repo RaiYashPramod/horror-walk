@@ -8,7 +8,7 @@ import { CLOSE_INTERNAL, Net, type NetEvent } from './transport.ts'
 import { World, type Outbound } from './world.ts'
 
 /** What the loop needs of a `World`. */
-export type Game = Pick<World, 'on_open' | 'on_message' | 'on_close' | 'is_joined' | 'step'>
+export type Game = Pick<World, 'on_open' | 'on_message' | 'on_close' | 'is_joined' | 'step' | 'status'>
 
 export interface ServerOptions {
   root: string
@@ -45,6 +45,7 @@ export class GameServer {
     this.stats = opts.stats ? new TickStats() : null
     this.net = new Net({
       root: opts.root, admission: opts.admission, ice: opts.ice, log: this.log, now: this.now, wake: () => this.wake(),
+      status: () => this.world.status(),
     })
     this.world = this.make_world(this.now())
     this.ticker = new Ticker(this.now(), TICK_NS)

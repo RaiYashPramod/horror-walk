@@ -27,6 +27,7 @@ import { noise_of, type Noise } from './senses.ts'
 import {
   SESSION_MAX_PLAYERS, session_is_joined, session_on_close, session_on_message, session_on_open,
 } from './session.ts'
+import { world_status, type GameStatus } from './status.ts'
 import {
   STRUGGLE_IMMUNE_TICKS, STRUGGLE_STAMINA, struggle_new, struggle_press, struggle_progress, struggle_step, type Struggle,
 } from './struggle.ts'
@@ -198,6 +199,10 @@ export class World {
 
   on_message(conn: number, payload: Uint8Array, now_ns: bigint, out: Outbound[]): void {
     session_on_message(this, conn, payload, now_ns, out)
+  }
+
+  status(): GameStatus {
+    return world_status(this)
   }
 
   /** One 30 Hz tick. The order matters: a player who reaches the exit is out before the entity acts. */

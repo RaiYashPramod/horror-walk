@@ -257,6 +257,11 @@ the server, which never sees any sound.
 
 The servers for `RTCPeerConnection` come over HTTP: `GET /ice` answers `{"iceServers":[…]}`, not to be cached.
 
+Before joining, a page may ask `GET /status`, not to be cached either:
+`{"phase":"lobby"|"countdown"|"round"|"results","players":n,"seats":4,"free":n,"joinable":bool}`. `players` are those
+connected. `free` is lower than `seats` less `players` while a place is kept for somebody who lost their connection.
+`joinable` is whether somebody new would play rather than watch. It names nobody.
+
 ### MapData
 
 The map is one byte string, cut into `parts` messages (1..255). **Every** MapData message starts
