@@ -1,13 +1,15 @@
-/** Everything said in words: joining, the lobby, the countdown, how it ended and what went wrong. */
+/** Everything said in words: the start page, joining, the lobby, the countdown, how it ended and what went wrong. */
 import { OUTCOME_CAUGHT, OUTCOME_ESCAPED, OUTCOME_SPECTATING, type ResultView } from '../game/state'
 import { claimModal, releaseModal } from './modal'
-import { contentWarning, SWITCH_CSS } from './switchRow'
+import type { GameStatus } from '../net/status'
+import { FRONT_CSS, StartPage, waitPage, type StartAnswer, type StartOptions, type Wait } from './start'
 import { Z } from './theme'
 
 export type Screen =
   | { kind: 'none' }
-  | { kind: 'connecting' }
-  | { kind: 'entering' }
+  /** `front`, here and below: there is no picture yet, so the start page's ground is behind the words. */
+  | { kind: 'connecting'; front?: true }
+  | { kind: 'entering'; front?: true }
   | { kind: 'lobby'; prompt: string; names: string[] }
   | { kind: 'countdown'; seconds: number }
   /** `secondsLeft` is null while the server has not said. */
@@ -15,12 +17,13 @@ export type Screen =
   | { kind: 'spectating'; text: string }
   | { kind: 'results'; rows: ResultView[]; teamScore: number }
   | { kind: 'roundOver' }
-  | { kind: 'reconnecting'; text?: string }
+  | { kind: 'reconnecting'; text?: string; front?: true }
   /**
-   * The end of the line, until the page is reloaded; or, if there is an `action`, until the player taps for it. With
+   * The end of the line, until the page is reloaded; or, if there is an `action`, until the player taps for it. `note`
+   * says what that does, or what happens without it. With
    * `over` the game has ended all the same, and only the button itself will do: no stray key or tap.
    */
-  | { kind: 'rejected'; text: string; action?: string; over?: true }
+  | { kind: 'rejected'; text: string; note?: string; action?: string; over?: true }
 
 const OUTCOMES: Record<number, string> = { [OUTCOME_ESCAPED]: 'Got out', [OUTCOME_CAUGHT]: 'Caught', [OUTCOME_SPECTATING]: 'Watched' }
 
@@ -52,7 +55,7 @@ const CSS = `
 .screen-results .many td { padding: 1px 20px; }
 .screen-results tr.total td { border-top: 1px solid rgba(201,214,212,0.3); padding-top: 10px; }
 .screen-reconnecting { background: rgba(3,6,7,0.7); }
-.screen-rejected { background: #05090a; z-index: ${Z.rejected}; gap: 20px; }
+.screen-rejected { z-index: ${Z.rejected}; }
 .screen-rejected.acts { pointer-events: auto; cursor: pointer; }
 #name-form { position: fixed; inset: 0; z-index: ${Z.nameForm}; display: flex; flex-wrap: wrap; align-content: center; align-items: center; justify-content: center; gap: 12px;
   background: #05090a; color: #c9d6d4; font: 18px/1.4 system-ui, sans-serif; }
@@ -60,9 +63,8 @@ const CSS = `
   background: transparent; border: 1px solid rgba(201,214,212,0.35); border-radius: 4px; }
 #name-form > input { width: 200px; user-select: text; -webkit-user-select: text; }
 #name-form p { flex-basis: 100%; margin: 0; text-align: center; font-size: 14px; opacity: 0.8; }
-#name-form .switch-row { width: 290px; font-size: 14px; line-height: 20px; }
-${SWITCH_CSS}#name-form :focus-visible { outline: 1px solid #c9d6d4; }
-`
+#name-form :focus-visible { outline: 1px solid #c9d6d4; }
+${FRONT_CSS}`
 
 function el(tag: string, text: string, className = ''): HTMLElement {
   const e = document.createElement(tag)
@@ -78,7 +80,24 @@ function row(className: string, ...cells: string[]): HTMLElement {
   return tr
 }
 
-function render(s: Exclude<Screen, { kind: 'none' }>, onRename: () => void): HTMLElement[] {
+/** What a screen says that stands where the start page did; null for one that does not. */
+function waitOf(s: Screen): Wait | null {
+  switch (s.kind) {
+    case 'connecting':
+      return s.front ? { text: 'Connecting…', note: 'This is taking longer than usual. Still trying.', noteLater: true } : null
+    case 'entering':
+      return s.front ? { text: 'Entering the mall…', note: 'This is taking longer than usual. Still trying.', noteLater: true } : null
+    case 'reconnecting':
+      return s.front
+        ? { text: s.text ?? 'Can’t reach the game.', note: 'Check your connection. Trying again every few seconds.', action: 'Reload the page' }
+        : null
+    case 'rejected':
+      return s
+  }
+  return null
+}
+
+function render(s: Exclude<Screen, { kind: 'none' | 'rejected' }>, onRename: () => void): HTMLElement[] {
   switch (s.kind) {
     case 'connecting':
       return [el('div', 'Connecting…')]
@@ -112,8 +131,6 @@ function render(s: Exclude<Screen, { kind: 'none' }>, onRename: () => void): HTM
       return [el('div', 'Round over — next round starting soon')]
     case 'reconnecting':
       return [el('div', s.text ?? 'Reconnecting…')]
-    case 'rejected':
-      return s.action ? [el('div', s.text), el('button', s.action)] : [el('div', s.text)]
   }
 }
 
@@ -129,6 +146,8 @@ export class Screens {
   onRename: () => void = () => {}
   /** Takes the form for a name away unanswered; null while there is none. */
   private dismiss: (() => void) | null = null
+  /** While that is up. */
+  startPage: StartPage | null = null
   private shown = ''
   private opacity = 0
   private speaking = 0
@@ -150,9 +169,11 @@ export class Screens {
     this.current = null
     this.asking?.abort()
     if (s.kind === 'none') return
-    this.current = el('div', '', `screen screen-${s.kind}`)
-    this.current.append(...render(s, () => this.onRename()))
-    if (s.kind === 'rejected' && s.action) this.listen(this.current, s.over)
+    const wait = waitOf(s)
+    this.current = el('div', '', `screen screen-${s.kind}${wait ? ' front' : ''}`)
+    if (wait) this.current.append(waitPage(wait))
+    else if (s.kind !== 'rejected') this.current.append(...render(s, () => this.onRename()))
+    if (wait?.action) this.listen(this.current, s.kind !== 'rejected' || s.over)
     this.root.append(this.current)
     this.markSpeaking()
   }
@@ -171,11 +192,27 @@ export class Screens {
     this.black.style.opacity = String(opacity)
   }
 
+  /** The first thing there is to see. Resolves, and goes, when the player wants to play. */
+  async askStart(opts: StartOptions): Promise<StartAnswer> {
+    const page = (this.startPage = new StartPage(this.root, opts))
+    claimModal(page)
+    const answer = await page.answer
+    releaseModal(page)
+    page.dispose()
+    this.startPage = null
+    return answer
+  }
+
+  /** How the game stands, for the start page while that is up. */
+  setStatus(status: GameStatus | null): void {
+    this.startPage?.setStatus(status)
+  }
+
   /**
-   * Resolves with what the player typed, which may be nothing, and whether they sent it or `dropName` took the form
-   * away. Without a `note`, warns of what is to come instead.
+   * Asks for another name. Resolves with what the player typed, which may be nothing, and whether they sent it or
+   * `dropName` took the form away.
    */
-  askName(suggestion: string, button = 'Join', note = ''): Promise<{ typed: string; sent: boolean }> {
+  askName(suggestion: string, button: string, note: string): Promise<{ typed: string; sent: boolean }> {
     const form = document.createElement('form')
     form.id = 'name-form'
     const input = document.createElement('input')
@@ -184,9 +221,7 @@ export class Screens {
     input.maxLength = 16
     input.autocomplete = 'off'
     input.value = suggestion
-    form.append(input, el('button', button))
-    if (note) form.append(el('p', note))
-    else form.append(...contentWarning(true))
+    form.append(input, el('button', button), el('p', note))
     claimModal(this)
     this.root.append(form)
     input.focus()
@@ -214,6 +249,8 @@ export class Screens {
   dispose(): void {
     this.asking?.abort()
     releaseModal(this)
+    if (this.startPage) releaseModal(this.startPage)
+    this.startPage?.dispose()
     this.root.remove()
   }
 

@@ -4,11 +4,12 @@ import { Sound } from '../audio/sound'
 import { onSideTap } from '../input/sideTap'
 import { DesktopInput } from '../input/desktop'
 import type { InputSource } from '../input/source'
-import { TouchInput } from '../input/touch'
+import { TouchInput, turnScreen } from '../input/touch'
 import { ENTITY_HOLDING, ESCAPES, PF_ALIVE, PF_CROUCHED, PF_FLASHLIGHT, PF_HELD, STRUGGLE_TICKS, pitchToRad, yawToRad, type EntitySnap, type PlayerSnap } from '../net/codec'
 import { TICK_MS } from '../net/clock'
 import { GameSocket } from '../net/socket'
 import type { View } from '../net/snapshots'
+import { statusUrl, watchStatus } from '../net/status'
 import { Actors } from '../render/actors'
 import { CHARACTERS, KIT, loadAssets, type AssetLibrary } from '../render/assets'
 import { aimCamera, EYE_STAND, toScene } from '../render/coords'
@@ -22,11 +23,12 @@ import { BTN_INTERACT, RADIUS, type Input, type Vec2 } from '../sim/types'
 import { NOTICE_MS } from '../ui/hud'
 import { setEnterPrompt } from '../ui/overlay'
 import { Screens, type Screen } from '../ui/screens'
+import { WARNING_MS } from '../ui/switchRow'
 import { CatchScene } from './catchDriver'
 import { Cutscene, wordsShown, type CameraPose } from './cutscene'
 import { direct, exitRaised, isFinal, OPENING, retryDue, screenFor, shutterRaised } from './director'
 import { PlayerHud } from './playerHud'
-import { browserId, defaultName, forgetName, rememberedName, rememberName, serverUrl, sessionToken } from './identity'
+import { browserId, defaultName, forgetName, rememberedName, rememberName, serverUrl, sessionToken, setPlaying, wasPlaying } from './identity'
 import { cleanName } from './names'
 import { easeEye, yawToward } from './offline'
 import { iceUrl } from '../voice/ice'
@@ -45,8 +47,6 @@ const GHOST_HOLD_MS = 500
 const DREAD_MS = 250
 /** Longest to keep the screen black while a new maze is made ready. */
 const COVER_MS = 2000
-/** For how long the warning has to have been up before a tap is an answer to it. */
-const WARNING_MS = 300
 /** The view is thrown back for this long as the player breaks free, by so many radians at first. */
 const SHOVE_MS = 110
 const SHOVE_PITCH = 0.3
@@ -56,6 +56,8 @@ export async function startOnline(opts: {
   canvas: HTMLCanvasElement
   /** Called once the renderer is up. */
   createInput: () => InputSource
+  /** Whether that will be the controls of a phone. */
+  touch?: boolean
   reload?: () => void
 }): Promise<{ dispose(): void }> {
   const { canvas, reload = () => location.reload() } = opts
@@ -63,22 +65,29 @@ export async function startOnline(opts: {
   screens.setBlack(1)
   const voice = new VoiceChat({ iceUrl: iceUrl(serverUrl(location)), tone: new URLSearchParams(location.search).get('voice') === 'tone' })
   // The renderer starts behind the question.
-  const loading = createRenderer(canvas)
+  // The art is not waited for, as the game starts without it; but it may as well come while the player reads.
+  const loading = createRenderer(canvas).then((view) => ({ view, assets: loadAssets(location.search) }))
   // Without a picture there is no game to talk in.
   loading.catch(() => voice.dispose())
   let name = rememberedName() ?? ''
-  if (!name) {
+  /** Whether the start page has said what the veil would. */
+  let told = false
+  // Whoever only reloads the page is still in the game, and it does not wait.
+  if (!name || !wasPlaying()) {
     // If the renderer fails now, that has to wait for the answer; the error is still thrown below.
     loading.catch(() => {})
-    const suggestion = defaultName()
-    rememberName((name = cleanName((await screens.askName(suggestion)).typed, suggestion)))
-    // Still part of the click on Join.
+    const suggestion = name || defaultName()
+    const asked = screens.askStart({ name: suggestion, touch: opts.touch ?? false, onTurn: () => void turnScreen() })
+    const enough = watchStatus(statusUrl(serverUrl(location)), (status) => screens.setStatus(status))
+    const answer = await asked
+    enough()
+    told = answer.told
+    rememberName((name = cleanName(answer.typed, suggestion)))
+    // Still part of the click on Play.
     voice.askMic()
   }
-  screens.show({ kind: 'connecting' })
-  const view = await loading
-  // Not waited for: the game starts without the art.
-  const assets = loadAssets(location.search)
+  screens.show({ kind: 'connecting', front: true })
+  const { view, assets } = await loading
   // Two swaps, neither waiting on the other: the maze's as soon as there is one, the figures' between two frames.
   const world = new World(view, assets)
   let arrived: AssetLibrary | null = null
@@ -171,7 +180,9 @@ export async function startOnline(opts: {
   let last: number | null = null
   let rehearsed = false
   let wordsWere = false
-  let shown: Screen = { kind: 'connecting' }
+  let shown: Screen = { kind: 'connecting', front: true }
+  /** Until there has been something to see. */
+  let fresh = true
   let shownFrom = 0
 
   /** `state.mapSeq` of the maze in the scene, 0 for none, and when it was put there. */
@@ -205,7 +216,8 @@ export async function startOnline(opts: {
   session.onChange = () => {
     changed = true
     // No frame is drawn yet to say it.
-    if (!rehearsed && session.joined) screens.show({ kind: 'entering' })
+    if (!rehearsed && session.joined) screens.show({ kind: 'entering', front: true })
+    if (session.joined) setPlaying(true)
   }
   session.onInput = (inp) => {
     const pressed = inp.buttons & BTN_INTERACT
@@ -239,7 +251,6 @@ export async function startOnline(opts: {
     shownFrom = performance.now()
     socket.reopen()
   }
-  screens.onAction = retry
   /** What the player was typing when the round began, for when they come back to it. */
   let draft = ''
   screens.onRename = () => {
@@ -322,6 +333,7 @@ export async function startOnline(opts: {
     changed = true
   }
   hud.pause.onLeave = () => {
+    setPlaying(false)
     end()
     screens.onAction = reload
     screens.show({ kind: 'rejected', text: 'You left the game.', action: 'Play again' })
@@ -384,13 +396,15 @@ export async function startOnline(opts: {
     touch?.setStaged(catching.active)
   }
 
-  const screen = (now: number): Screen =>
-    screenFor({
-      now, touch: touch !== null, scene: stage.scene, joined: session.joined, entered: session.entered,
+  const screen = (now: number): Screen => {
+    fresh &&= !session.entered
+    return screenFor({
+      now, fresh, touch: touch !== null, scene: stage.scene, joined: session.joined, entered: session.entered,
       status: socket.status, closeReason: socket.closeReason, rejectReason: session.rejectReason, badMap: state.badMap,
       phase: state.phase, outcome: state.myOutcome(), countdown: state.countdown, results: state.results,
       choice, names: Array.from(state.roster.values(), (r) => r.name),
     })
+  }
 
   function refresh(now: number): void {
     changed = false
@@ -415,6 +429,8 @@ export async function startOnline(opts: {
     const next = screen(now)
     if (next.kind !== shown.kind) shownFrom = now
     shown = next
+    // Only a refusal is asked about again; a lost connection is retried by itself.
+    screens.onAction = shown.kind === 'reconnecting' ? reload : retry
     screens.show(shown)
     // Watching needs no pointer lock, but nobody watches unwarned, and on a phone a tap also goes back into fullscreen.
     // A scene leaves the prompt as it finds it.
@@ -422,7 +438,7 @@ export async function startOnline(opts: {
     const was = prompted
     prompted = due && !struggling && !input.active && !hud.pause.isOpen
     if (prompted && !was) promptedAt = now
-    setEnterPrompt(prompted, input.enterPrompt, true)
+    setEnterPrompt(prompted, input.enterPrompt, true, told)
   }
 
   function offerInteract(on: boolean): void {

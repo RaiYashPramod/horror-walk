@@ -85,7 +85,7 @@ describe('the size of the build', () => {
   beforeEach(() => {
     dist = mkdtempSync(join(tmpdir(), 'mall-size-'))
     put('index.html', '<link rel="modulepreload" href="/assets/shared-3.js"><script type="module" src="/assets/index-1.js"></script>')
-    for (const name of ['index-1.js', 'shared-3.js', 'GLTFLoader-2.js', 'DRACOLoader-2.js', 'hudDemo-9.js', 'draco/draco_wasm_wrapper.js', 'draco/draco_decoder.js', 'draco/draco_decoder.wasm']) put(`assets/${name}`)
+    for (const name of ['index-1.js', 'shared-3.js', 'GLTFLoader-2.js', 'DRACOLoader-2.js', 'hudDemo-9.js', 'startDemo-8.js', 'draco/draco_wasm_wrapper.js', 'draco/draco_decoder.js', 'draco/draco_decoder.wasm']) put(`assets/${name}`)
   })
   afterEach(() => rmSync(dist, { recursive: true }))
 
@@ -94,7 +94,7 @@ describe('the size of the build', () => {
     expect(counted.map((f) => f.name).sort()).toEqual(['assets/DRACOLoader-2.js', 'assets/GLTFLoader-2.js', 'assets/draco/draco_wasm_wrapper.js', 'assets/index-1.js', 'assets/shared-3.js'])
     expect(total.gzip).toBe(counted.reduce((n, f) => n + gzipSync(f.name).length, 0))
     expect(wasm.name).toBe('assets/draco/draco_decoder.wasm')
-    expect(others.map((f) => f.name).sort()).toEqual(['assets/draco/draco_decoder.js', 'assets/hudDemo-9.js'])
+    expect(others.map((f) => f.name).sort()).toEqual(['assets/draco/draco_decoder.js', 'assets/hudDemo-9.js', 'assets/startDemo-8.js'])
   })
 
   it('fails on dead copies of the decoder, and on a build it does not know', () => {

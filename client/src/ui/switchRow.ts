@@ -52,16 +52,20 @@ export function setVoiceNote(text: string): void {
   for (const row of document.querySelectorAll('.voice-row small')) row.textContent = text
 }
 
-export function voiceSwitch(settings: Settings = shared): ReturnType<typeof switchRow> {
-  const voice = switchRow('Voice', voiceNote, (on) => (settings.mic = on))
+export function voiceSwitch(settings: Settings = shared, label = 'Voice'): ReturnType<typeof switchRow> {
+  const voice = switchRow(label, voiceNote, (on) => (settings.mic = on))
   voice.row.classList.add('voice-row')
   return voice
 }
 
+export const WARNING = 'Contains flashing lights, loud sounds and blood.'
+/** For how long that has to have been up before a click is an answer to it. */
+export const WARNING_MS = 300
+
 /** What everybody is told before going in, and the switch for it. `voice` where the microphone is about to be used. */
 export function contentWarning(voice = false): HTMLElement[] {
   const warning = document.createElement('p')
-  warning.textContent = 'Contains flashing lights, loud sounds and blood.'
+  warning.textContent = WARNING
   const calm = calmSwitch()
   calm.input.checked = shared.reduceIntensity
   if (!voice || !shared.mic) return [warning, calm.row]

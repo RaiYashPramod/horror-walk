@@ -2,6 +2,7 @@
 const NAME_KEY = 'mall-name'
 const TOKEN_KEY = 'mall-token'
 const BROWSER_KEY = 'mall-browser'
+const PLAYING_KEY = 'mall-playing'
 const TOKEN_BYTES = 16
 
 /** For whoever does not type one: told apart, mostly, by three digits. */
@@ -36,6 +37,10 @@ function write(store: () => Storage, key: string, value: string): void {
 export const rememberedName = (): string | null => read(() => localStorage, NAME_KEY)
 export const rememberName = (name: string): void => write(() => localStorage, NAME_KEY, name)
 export const forgetName = (): void => remove(() => localStorage, NAME_KEY)
+
+/** Whether this tab was in the game, and has not left it, when the page was loaded: then a reload goes straight back in. */
+export const wasPlaying = (): boolean => read(() => sessionStorage, PLAYING_KEY) !== null
+export const setPlaying = (on: boolean): void => (on ? write(() => sessionStorage, PLAYING_KEY, '1') : remove(() => sessionStorage, PLAYING_KEY))
 
 /** Random bytes, the same ones for as long as `store` keeps them. */
 function kept(store: () => Storage, key: string): Uint8Array {

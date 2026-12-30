@@ -38,6 +38,8 @@ export function showReload(reload: () => void = () => location.reload()): void {
   })
 }
 
+/* Why there is nothing to play yet. */
+const VEIL_CSS = `.screen-spectating { z-index: ${Z.enterPrompt + 1}; }`
 const ENTER_CSS = `
 /* In the lower third, out of the way of a tap to enter. */
 #enter-warning { position: absolute; top: 70%; width: 310px; font-size: 14px; line-height: 20px; letter-spacing: 0; }
@@ -48,13 +50,12 @@ const ENTER_CSS = `
 #enter-warning :focus-visible { outline: 2px solid ${INK}; outline-offset: 2px; }
 /* There the warning has its place, so what else is to be said moves above the middle until the player is in. */
 @media (max-height: 700px) { .screen .low { top: 18%; bottom: auto; } }
-/* Why there is nothing to play yet. */
-.screen-spectating { z-index: ${Z.enterPrompt + 1}; }
 ${SWITCH_CSS}`
 
 /** The "Click to enter" veil; further lines of `text` are smaller. Clicks and taps
- * pass through it to whatever handles them, but for those on the switch. `voice`: say that the microphone will be used. */
-export function setEnterPrompt(visible: boolean, text = 'Click to enter', voice = false): void {
+ * pass through it to whatever handles them, but for those on the switch. `voice`: say that the microphone will be used.
+ * `told`: the start page has said all of that already, and the keys, so the first line will do. */
+export function setEnterPrompt(visible: boolean, text = 'Click to enter', voice = false, told = false): void {
   const old = document.getElementById('enter-prompt')
   if (visible && old?.dataset.text === text) return
   old?.remove()
@@ -65,18 +66,21 @@ export function setEnterPrompt(visible: boolean, text = 'Click to enter', voice 
   prompt.style.cssText =
     `position:fixed;inset:0;z-index:${Z.enterPrompt};display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;` +
     'pointer-events:none;background:rgba(5,9,10,0.5);color:#c9d6d4;font-size:20px;letter-spacing:0.1em'
-  for (const [i, line] of text.split('\n').entries()) {
+  for (const [i, line] of text.split('\n').slice(0, told ? 1 : undefined).entries()) {
     const div = document.createElement('div')
     div.textContent = line
     if (i) div.style.cssText = 'font-size:14px;letter-spacing:0.02em'
     prompt.append(div)
   }
-  const warning = document.createElement('div')
-  warning.id = 'enter-warning'
   const style = document.createElement('style')
-  style.textContent = ENTER_CSS
-  warning.append(style, ...contentWarning(voice))
-  prompt.append(warning)
+  style.textContent = told ? VEIL_CSS : VEIL_CSS + ENTER_CSS
+  prompt.append(style)
+  if (!told) {
+    const warning = document.createElement('div')
+    warning.id = 'enter-warning'
+    warning.append(...contentWarning(voice))
+    prompt.append(warning)
+  }
   document.body.append(prompt)
 }
 
@@ -129,7 +133,7 @@ const svg = (paths: string) =>
   '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" ' +
   `stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none">${paths}</svg>`
 
-const GLYPHS = {
+export const GLYPHS = {
   crouch: svg('<path d="M6 5l6 5 6-5M6 11l6 5 6-5M5 20h14"/>'),
   interact: svg(
     '<path d="M8 12V6a1.5 1.5 0 013 0v4-6a1.5 1.5 0 013 0v6-5a1.5 1.5 0 013 0v7-3a1.5 1.5 0 013 0v5a7 7 0 01-7 7' +

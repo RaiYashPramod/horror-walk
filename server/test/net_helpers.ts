@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach } from 'vitest'
 import { GameServer, type Game, type ServerOptions } from '../src/server.ts'
+import type { GameStatus } from '../src/status.ts'
 import type { Outbound } from '../src/world.ts'
 
 const running: GameServer[] = []
@@ -41,6 +42,7 @@ export class NoteGame implements Game {
   on_close(conn: number): void { this.notes.push(`C${conn}`) }
   is_joined(conn: number): boolean { return this.players.has(conn) }
   step(_out: Outbound[]): void {}
+  status(): GameStatus { return { phase: 'lobby', players: this.players.size, seats: 4, free: 4 - this.players.size, joinable: true } }
   text(): string { return this.notes.join(' ') }
 }
 
