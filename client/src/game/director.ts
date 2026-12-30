@@ -121,6 +121,13 @@ export function direct(was: Stage, seen: Seen): Stage {
   // Anybody's catch, told once: by the event or by the snapshot, whichever is first.
   let told = inRound ? was.told : 0
   let catches = inRound ? was.catches : NO_CATCHES
+  for (let i = 0; i < seen.events.length; i++) {
+    const ev = seen.events[i]!
+    if (ev.kind !== 'joined') continue
+    // Somebody else has the place of one who was caught and has left: not the one who lies there.
+    if (told !== null) told &= ~(1 << ev.player)
+    if (catches.some((c) => c.player === ev.player)) catches = catches.filter((c) => c.player !== ev.player)
+  }
   const out = seen.out ?? null
   if (inRound && out !== null) {
     // Whoever was out before we looked is not news, however often we are told.

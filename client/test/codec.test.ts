@@ -80,6 +80,7 @@ const serverCases: Record<string, ServerMsg> = {
   'Event 3': { t: 'event', ev: { kind: 'breakerThrown', breaker: 2, player: 0 } },
   'Event 4': { t: 'event', ev: { kind: 'exitOpen' } },
   'Event 5': { t: 'event', ev: { kind: 'lightsFail', stage: 1 } },
+  'Event 7': { t: 'event', ev: { kind: 'joined', player: 3 } },
   'Event 6': { t: 'event', ev: { kind: 'countdown', seconds: 5 } },
   Roster: { t: 'roster', players: [{ id: 0, name: 'ana' }, { id: 1, name: 'bo' }] },
   Pong: { t: 'pong', nonce: 7, clientMs: 1000, serverMs: 5000, tick: 300 },
@@ -167,7 +168,7 @@ describe('decodeServer on bad input', () => {
   })
 
   it('rejects unknown types and event kinds', () => {
-    for (const s of ['00', '01', '80', '88', '89', '8901', '8a', 'ff', '8300 00', '8307 00', '8304 00']) {
+    for (const s of ['00', '01', '80', '88', '89', '8901', '8a', 'ff', '8300 00', '8308 00', '8304 00']) {
       expect(decodeServer(hex(s))).toBeNull()
     }
   })

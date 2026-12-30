@@ -44,6 +44,8 @@ export type GameEvent =
   | { kind: 'exitOpen' }
   | { kind: 'lightsFail'; stage: number }
   | { kind: 'countdown'; seconds: number }
+  /** Somebody new has come into the round that is on. */
+  | { kind: 'joined'; player: number }
 
 export interface RosterEntry { id: number; name: string }
 /** `secondsLeft` is 0 for whoever did not escape. */
@@ -298,6 +300,8 @@ function decodeEvent(v: DataView): GameEvent | null {
       return len === 3 ? { kind: 'lightsFail', stage: a } : null
     case 6:
       return len === 3 ? { kind: 'countdown', seconds: a } : null
+    case 7:
+      return len === 3 ? { kind: 'joined', player: a } : null
     default:
       return null
   }

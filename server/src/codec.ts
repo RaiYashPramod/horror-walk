@@ -118,6 +118,7 @@ export type GameEvent =
   | { kind: 'ExitOpen' }
   | { kind: 'LightsFail'; stage: number }
   | { kind: 'Countdown'; seconds: number }
+  | { kind: 'Joined'; player: number }
 
 export interface Welcome {
   ver: number
@@ -317,6 +318,10 @@ export function encode_event(out: Bytes, e: GameEvent): void {
     case 'Countdown':
       out.push_byte(6)
       out.push_byte(e.seconds)
+      break
+    case 'Joined':
+      out.push_byte(7)
+      out.push_byte(e.player)
       break
     default:
       e satisfies never

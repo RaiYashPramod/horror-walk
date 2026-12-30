@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { direct, exitRaised, isFinal, OPENING, retryDue, screenFor, shutterRaised, type Seen, type Situation, type Stage } from '../src/game/director'
 import type { GameEvent } from '../src/net/codec'
+import { playerSnap } from './fakeNet'
 
 const ME = 2
 const seen = (now: number, over: Partial<Seen> = {}): Seen => ({ now, epoch: 1, live: true, me: ME, phase: 2, outcome: 'inside', events: [], ...over })
@@ -32,6 +33,16 @@ describe('direct', () => {
     expect(direct(over, seen(6010, { outcome: 'caught', events: [caught] })).scene).toBeNull()
     const again = [seen(7000, { phase: 0, outcome: 'lobby' }), seen(8000), seen(9000, { events: [caught] })].reduce(direct, over)
     expect(again.scene).toMatchObject({ kind: 'caught', since: 9000 })
+  })
+
+  it('forgets the catch of one whose place somebody new has, and tells of theirs', () => {
+    const at = (now: number, over: Partial<Seen>) => seen(now, { players: [playerSnap(0, 1, 1)], ghost: { x: 1, z: 2 }, timeLeftS: 99, out: 0, ...over })
+    const first: GameEvent = { kind: 'caught', player: 0 }
+    const once = run(at(10, {}), at(20, { events: [first], out: 1 }))
+    expect(once.catches).toHaveLength(1)
+    const joined = direct(once, at(9000, { events: [{ kind: 'joined', player: 0 }] }))
+    expect(joined.catches).toEqual([])
+    expect(direct(joined, at(9500, { events: [first] })).catches).toMatchObject([{ player: 0, since: 9500 }])
   })
 
   it('starts none for whoever has not been warned, nor later for the same catch, but still lets them out', () => {

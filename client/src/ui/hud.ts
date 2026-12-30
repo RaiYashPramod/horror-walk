@@ -11,6 +11,8 @@ const OBJECTIVE_MS = 6000
 /** How long the objective then takes to shrink into the pips. */
 const OBJECTIVE_GOES_MS = 400
 const LINES = { objective: 'Find the breakers. Power the exit.', exit: 'EXIT OPEN — find the green sign' }
+/** How long news is up. */
+export const NOTICE_MS = 5000
 /** Not a line, but the objective on its way out. */
 const GOING = ''
 /** How long the full ring takes to go once the breaker is thrown. */
@@ -206,6 +208,8 @@ export class Hud {
   private goal: 'pips' | 'sign' | null = null
   private said: string | null = null
   private startedAt = -Infinity
+  private news = ''
+  private newsAt = -Infinity
   private openedAt = -Infinity
   private doneAt = -Infinity
   /** Steps of the ring, or 'done' while it goes. */
@@ -232,6 +236,12 @@ export class Hud {
   /** Call when the shutter opens on a new round: it says what there is to do. */
   roundStarted(now: number): void {
     this.startedAt = now
+  }
+
+  /** Something that has just happened, said in place of the objective for a while. */
+  notice(text: string, now: number): void {
+    this.news = text
+    this.newsAt = now
   }
 
   /** Call when the exit opens before the player's eyes. One that is open already gets its sign without the words. */
@@ -285,7 +295,9 @@ export class Hud {
     const age = now - this.startedAt
     const said = timeLeftS === null || !needed ? null
       : held ? `${held} is held`
-      : exitOpen ? (now - this.openedAt < EXIT_WORD_MS ? LINES.exit : null)
+      : exitOpen && now - this.openedAt < EXIT_WORD_MS ? LINES.exit
+      : now - this.newsAt < NOTICE_MS ? this.news
+      : exitOpen ? null
       : age < OBJECTIVE_MS ? LINES.objective
       : age < OBJECTIVE_MS + OBJECTIVE_GOES_MS && !settings.reduceIntensity ? GOING : null
     if (said === this.said) return

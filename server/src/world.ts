@@ -110,7 +110,7 @@ export interface Player {
   grabs: number
   /** Present exactly while it has. */
   held: Struggle | null
-  /** Ticks for which they cannot be grabbed, having just torn loose. */
+  /** Ticks for which they cannot be grabbed, having just torn loose or come in. */
   immune: number
   /** Inputs this player may still have applied; see `WORLD_ALLOWANCE`. */
   allowance: number
@@ -142,6 +142,8 @@ export class World {
    * other players' by now. Never more than there are places: whoever takes one of these only watches.
    */
   done: ResultRow[] = []
+  /** Tokens of those who were in this round and whose place has been given up since: they do not get another life in it. */
+  spent: Uint8Array[] = []
   hist: History = history_new()
   /** A u64. */
   seed: bigint
@@ -376,17 +378,21 @@ export function world_seen(w: World): Seen[] {
 function world_step_entity(w: World, noises: readonly Noise[], ev: GameEvent[]): void {
   const e = w.ent
   if (e === null) return
-  for (const p of w.players) p.immune = Math.max(p.immune - 1, 0)
   if (e.state === 'Holding') world_struggle(w, e, ev)
   const seen = world_seen(w)
   const act = entity_step(e, w.map, seen, noises, w.round.phase_ticks, speed_stage(w.round), round_doors(w.round))
+  world_answer_grab(w, e, act.grabbed, ev)
+  for (const p of w.players) p.immune = Math.max(p.immune - 1, 0)
+}
+
+function world_answer_grab(w: World, e: Entity, grabbed: number | null, ev: GameEvent[]): void {
   // Refusals count against one prey in one hunt, whether or not a later one is ever reported.
   if (e.prey !== w.doubted) {
     w.doubted = null
     w.doubts = 0
   }
-  if (act.grabbed === null) return
-  const i = world_index(w, act.grabbed)
+  if (grabbed === null) return
+  const i = world_index(w, grabbed)
   if (i !== null && at(w.players, i).immune === 0 && world_judge_grab(w, i, e.pos)) {
     world_seize(w, i, e, ev)
   } else {
@@ -478,6 +484,7 @@ function world_advance_round(w: World, ev: GameEvent[]): void {
   switch (after) {
     case 'Lobby':
       w.done.length = 0
+      w.spent.length = 0
       for (const p of w.players) {
         p.outcome = 'InLobby'
         p.seconds_left = 0
@@ -513,6 +520,15 @@ function world_advance_round(w: World, ev: GameEvent[]): void {
       after satisfies never
   }
 }
+
+/** Whether somebody new may still come into the round that is on: until the first of them is out by the exit. */
+export function world_admits(w: World, token: Uint8Array): boolean {
+  const out = outcome_wire('Escaped')
+  return w.round.phase === 'Round' && !w.players.some((p) => p.outcome === 'Escaped')
+    && !w.done.some((row) => row.outcome === out) && !w.spent.some((t) => same_token(t, token))
+}
+
+export const same_token = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i])
 
 /** Connected players waiting in the lobby: those a round is made for. */
 export function world_lobby_count(w: World): number {
@@ -565,6 +581,7 @@ function world_remove_gone(w: World, out: Outbound[]): void {
     if (!world_expired(p)) continue
     removed = true
     if (p.outcome === 'Escaped' || p.outcome === 'Caught') w.done.push(world_row(p))
+    if (p.outcome !== 'InLobby' && p.outcome !== 'Spectating') w.spent.push(p.token)
   }
   if (!removed) return
   w.players = w.players.filter((p) => !world_expired(p))

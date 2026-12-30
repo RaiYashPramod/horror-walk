@@ -17,13 +17,16 @@
 // the same input again and again, a count of its own and a message for another player. What counts is what the observer
 // is told. The third grab must be the end whatever it sends.
 //
+// Caught, it tries to come back into the same round alive: on another connection at once, and as a newcomer once its place
+// has been given up.
+//
 // Last come the messages for setting up voice: under another's name, too big, too many, to nobody, and before joining.
 import { BREAKER_REACH, distance, Maze, yawTo } from './lib/maze.mjs';
 import { throughWallUnproven } from './lib/unproven.mjs';
 import { refuseIfFull, refuseIfOccupied } from './lib/occupied.mjs';
 import {
   START, WELCOME, SNAPSHOT, EVENT, ROSTER, REJECT, MAP_DATA, PHASES, BTN_SPRINT, BTN_INTERACT, BTN_FLASH, BTN_STRUGGLE, COUNTDOWN as COUNTING,
-  BREAKER_THROWN, ESCAPED, HOLD_TICKS, PF_CAUGHT, PF_ESCAPED, PF_HELD, STRUGGLE_PRESSES, SIGNAL_FROM, MAX_SIGNAL,
+  BREAKER_THROWN, ESCAPED, JOINED, HOLD_TICKS, PF_ALIVE, PF_CAUGHT, PF_ESCAPED, PF_HELD, STRUGGLE_PRESSES, SIGNAL_FROM, MAX_SIGNAL,
   newToken, encodeHello, encodeInput, encodePing, encodeSignal, decodeRoster, decodeSnapshot, MapReader,
 } from './lib/proto.mjs';
 
@@ -173,7 +176,9 @@ function heldTick(h) {
     }
     verdict('u', counted(h) === h.marks.before, `another player pressing in their place: ${counted(h) - h.marks.before} counted (want 0)`);
   }
-  flood();
+  // Once there is nothing left to try but what comes after, there is no reason to put that off.
+  if (verdicts.has('d')) cheater.send(idle());
+  else flood();
 }
 
 /** The most presses counted in any 30 ticks, by what the observer saw. */
@@ -285,7 +290,7 @@ function wallHits(list) {
   return hits;
 }
 
-const LETTERS = 'abcijkldrstufghmnopq';
+const LETTERS = 'abcijkldrstuvfghmnopq';
 const verdicts = new Map();
 function verdict(letter, ok, text) {
   // What went wrong once is not made good by a later round.
@@ -517,6 +522,28 @@ async function beCaught() {
     + `${observer.snap.timeLeft} s left of ${firstLeft}`);
 }
 
+/** Whoever comes into a round that is on is alive in it, but not whoever has had their life in it. */
+async function comeBack() {
+  const { token } = cheater;
+  const seen = () => observer.snap.players.find((p) => p.id === cheater.id)?.flags ?? 0;
+  cheater = await join('cheater', token);
+  await sleep(300);
+  const atOnce = seen() & PF_ALIVE;
+  cheater.close();
+  await sleep(10500);
+  const events = observer.events.length;
+  // Wherever the server puts them now is not where they went.
+  stretches.push([]);
+  cheater = await join('someone new', token);
+  stretches.push([]);
+  await sleep(300);
+  if (observer.snap.phase !== ROUND) return say('(v) the round was over before it could be tried');
+  const later = seen() & PF_ALIVE;
+  const told = observer.events.slice(events).filter((e) => e.kind === JOINED).length;
+  verdict('v', !atOnce && !later && told === 0 && !(cheater.me().flags & PF_ALIVE),
+    `coming back once caught, on the same session: ${atOnce ? 'ALIVE' : 'still caught'} at once, ${later ? 'ALIVE' : 'only watching'} after their place was given up`);
+}
+
 /** What players' browsers tell each other to set up voice goes through the server, which must not take a cheater's word for anything. */
 async function signalAttacks() {
   const c = await join('cheater', cheater.token);
@@ -604,12 +631,13 @@ async function main() {
       if (spot) await throughWall(spot);
       if (!verdicts.has('k')) await releaseAttack();
       if (!verdicts.has('l')) await exitAttack();
-      if (['d', 'r', 's', 't', 'u'].some((letter) => !verdicts.has(letter))) await beCaught();
+      if (['d', 'r', 's', 't', 'u', 'v'].some((letter) => !verdicts.has(letter))) await beCaught();
     } catch (e) {
       if (!(e instanceof Caught)) throw e;
       still();
     }
-    const open = ['j', 'k', 'l', 'd', 'r', 's', 't', 'u'].filter((letter) => !verdicts.has(letter));
+    if (!verdicts.has('v') && caught() && observer.snap.phase === ROUND) await comeBack();
+    const open = ['j', 'k', 'l', 'd', 'r', 's', 't', 'u', 'v'].filter((letter) => !verdicts.has(letter));
     if (!open.length || round === ROUNDS) break;
     say(`still to be tried: ${open.map((letter) => `(${letter})`).join(' ')}; on to another maze`);
     observer.close();

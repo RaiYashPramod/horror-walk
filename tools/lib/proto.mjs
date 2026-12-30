@@ -6,7 +6,7 @@ export const WELCOME = 0x81, SNAPSHOT = 0x82, EVENT = 0x83, ROSTER = 0x84, PONG 
 /** The longest payload of a Signal. */
 export const MAX_SIGNAL = 16384;
 export const VERSION = 3;
-export const CAUGHT = 1, ESCAPED = 2, BREAKER_THROWN = 3, EXIT_OPEN = 4, LIGHTS_FAIL = 5, COUNTDOWN = 6;
+export const CAUGHT = 1, ESCAPED = 2, BREAKER_THROWN = 3, EXIT_OPEN = 4, LIGHTS_FAIL = 5, COUNTDOWN = 6, JOINED = 7;
 /** Flags of a player in a Snapshot. */
 export const PF_ALIVE = 1, PF_ESCAPED = 16, PF_CAUGHT = 32, PF_CONNECTED = 64, PF_HELD = 128;
 /** Positions are sent in steps of 1/400 m. */

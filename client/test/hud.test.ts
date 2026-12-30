@@ -101,6 +101,19 @@ describe('being held', () => {
   })
 })
 
+it('says what has just happened for 5 s in place of the objective, which then has its time', () => {
+  const line = () => (hidden('hud-line') ? null : get('hud-line').textContent)
+  hud.notice('Asha joined', 1000)
+  hud.roundStarted(6000)
+  const said = [1000, 5999, 6000, 11999].map((now) => (show({ now }), line()))
+  expect(said).toEqual(['Asha joined', 'Asha joined', 'Find the breakers. Power the exit.', 'Find the breakers. Power the exit.'])
+  show({ now: 20000 })
+  expect(line()).toBeNull()
+  hud.notice('bo joined', 21000)
+  show({ now: 21000, exitOpen: true, thrown: 3 })
+  expect(line()).toBe('bo joined')
+})
+
 describe('time and objective', () => {
   const pips = () => [...document.querySelectorAll('#hud-pips i')].map((p) => p.className)
 

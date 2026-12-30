@@ -105,6 +105,7 @@ function world_test_event(r: Reader): GameEvent {
     case 4: return { kind: 'ExitOpen' }
     case 5: return { kind: 'LightsFail', stage: u8(r) }
     case 6: return { kind: 'Countdown', seconds: u8(r) }
+    case 7: return { kind: 'Joined', player: u8(r) }
     default: throw new Trap(`event ${kind}`)
   }
 }
@@ -233,7 +234,8 @@ export function world_test_knock(w: World, conn: number, token: number): Outboun
 export function world_test_join(w: World, conn: number, token: number): number {
   const out = world_test_knock(w, conn, token)
   const kinds = world_test_kinds(out, conn)
-  check(kinds === 'WRM', `a hello was answered with ${kinds}`)
+  // Into a round that is on, everybody is told.
+  check(kinds === 'WRM' || kinds === 'WRME', `a hello was answered with ${kinds}`)
   return some(world_test_welcomes(out, conn)[0]).player_id
 }
 

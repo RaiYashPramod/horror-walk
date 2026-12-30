@@ -275,6 +275,7 @@ test('event wire bytes', () => {
   check_event({ kind: 'ExitOpen' }, [0x83, 4])
   check_event({ kind: 'LightsFail', stage: 1 }, [0x83, 5, 1])
   check_event({ kind: 'Countdown', seconds: 5 }, [0x83, 6, 5])
+  check_event({ kind: 'Joined', player: 3 }, [0x83, 7, 3])
 })
 
 test('roster wire bytes', () => {

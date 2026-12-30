@@ -124,7 +124,8 @@ Play with headphones and the sound on. Afterwards, ask each player:
 ## Known limits
 
 - 4 players at most; a fifth is told the lobby is full, and is let in when there is room. Whoever joins during a round
-  watches until the next.
+  is in it, at the start, unless somebody has got out already: then they watch until the next. The maze and the number of
+  breakers stay as they were. Whoever was caught stays caught, also if they reload the page.
 - All sound is synthesised, and nobody has yet judged it by ear.
 - iPhone Safari is best-effort; Android Chrome is the phone target. **No real phone has played yet.**
 - The server sends no compression or caching headers, so every load downloads everything again.

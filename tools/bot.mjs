@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Bot clients for a running mall-server (Node >= 22, no dependencies).
 //
-//   node tools/bot.mjs N [--latency MS] [--jitter MS] [--seconds S] [--stall MS] [--escape-within S] [--mash N] [--press P] [--force]
+//   node tools/bot.mjs N [--latency MS] [--jitter MS] [--seconds S] [--stall MS] [--escape-within S] [--mash N] [--press P] [--late S] [--force]
 //
 // N bots join and press Start whenever the game is in its lobby. In a round they wander about until
 // they see a breaker that has not been thrown, hold Interact by it, and make for the exit once that is
@@ -9,6 +9,7 @@
 // --jitter. The server is MALL_HOST:MALL_PORT, else 127.0.0.1:8787.
 //
 // Taken hold of, the first --mash of them (all) press P times a second (8) to break free, and the others do nothing.
+// With --late the last of them joins only S seconds after the others, and has to find itself alive in the round if one is on.
 //
 // --stall holds back everything the bots send for that long, once, halfway through the run, and
 // then lets it all go at once, as TCP does after losing a packet. After it, seq - ack must be back
@@ -22,7 +23,7 @@
 
 import { BREAKER_REACH, distance, Maze, passed, yawTo } from './lib/maze.mjs';
 import {
-  SNAPSHOT, WELCOME, ROSTER, PONG, RESULTS, REJECT, EVENT, MAP_DATA, START, BREAKER_THROWN, CAUGHT, ESCAPED, EXIT_OPEN, PF_ALIVE, PF_HELD,
+  SNAPSHOT, WELCOME, ROSTER, PONG, RESULTS, REJECT, EVENT, MAP_DATA, START, BREAKER_THROWN, CAUGHT, ESCAPED, EXIT_OPEN, PF_ALIVE, PF_ESCAPED, PF_HELD,
   BTN_SPRINT, BTN_CROUCH, BTN_INTERACT, BTN_FLASH, BTN_STRUGGLE, PHASES, OUTCOMES,
   newToken, encodeHello, encodeInput, encodePing, decodeResults, decodeSnapshot, MapReader,
 } from './lib/proto.mjs';
@@ -32,17 +33,17 @@ const RATE_WINDOW_MS = 5000;
 const STALL_MAX_GAP = 2, STALL_SETTLE_MS = 2000, STALL_HOLD_MS = 1000;
 
 function usage() {
-  console.error('usage: node tools/bot.mjs N [--latency MS] [--jitter MS] [--seconds S] [--stall MS] [--escape-within S] [--mash N] [--press P] [--force]');
+  console.error('usage: node tools/bot.mjs N [--latency MS] [--jitter MS] [--seconds S] [--stall MS] [--escape-within S] [--mash N] [--press P] [--late S] [--force]');
   process.exit(2);
 }
 
 function arguments_() {
   const [count, ...rest] = process.argv.slice(2).filter((a) => a !== '--force');
-  const opts = { count: Number(count), latency: 0, jitter: 0, seconds: 30, stall: 0, 'escape-within': 90, mash: Infinity, press: 8 };
+  const opts = { count: Number(count), latency: 0, jitter: 0, seconds: 30, stall: 0, 'escape-within': 90, mash: Infinity, press: 8, late: 0 };
   for (let i = 0; i < rest.length; i += 2) {
     const name = rest[i].replace(/^--/, '');
     const value = Number(rest[i + 1]);
-    if (!['latency', 'jitter', 'seconds', 'stall', 'escape-within', 'mash', 'press'].includes(name) || !Number.isFinite(value) || value < 0) usage();
+    if (!['latency', 'jitter', 'seconds', 'stall', 'escape-within', 'mash', 'press', 'late'].includes(name) || !Number.isFinite(value) || value < 0) usage();
     opts[name] = value;
   }
   if (!Number.isInteger(opts.count) || opts.count < 1) usage();
@@ -99,8 +100,8 @@ class Bot {
       n, id: null, rejected: null, failures: [], phase: null,
       seq: 0, ack: 0, snapshots: 0, ratedFrom: null, windowFrom: null, inWindow: 0,
       minHz: Infinity, maxHz: 0, lastSnapshot: null, rtts: [], viewTick: 0, pressedStart: 0,
-      yaw: 0, mz: 0, buttons: 0, turnAt: 0, rounds: 0, throws: 0, escapes: 0, caught: 0, timeouts: 0, grabs: 0, freed: 0, held: false,
-      maps: new MapReader(), maze: null, snap: null, goal: null, route: [], stuckAt: 0, searchFrom: 0,
+      yaw: 0, mz: 0, buttons: 0, turnAt: 0, rounds: 0, throws: 0, escapes: 0, caught: 0, timeouts: 0, grabs: 0, freed: 0, held: false, late: false,
+      madeAt: performance.now(), maps: new MapReader(), maze: null, snap: null, goal: null, route: [], stuckAt: 0, searchFrom: 0,
       written: 0, gaps: [], unjudged: false, reporter: 0, onFirst: () => {},
     });
     this.up = link(true);
@@ -250,6 +251,7 @@ class Bot {
     if (phase !== this.phase && this.n === this.reporter) console.error(`${stamp()} phase ${PHASES[phase]}`);
     if (phase === 2 && this.phase !== 2 && this.n === this.reporter) roundAt = now;
     this.phase = phase;
+    if (this.late && phase === 2) this.cameLate();
     this.grip();
     if (phase !== 2 && this.n === this.reporter) exitOpenAt = null;
     this.ack = Math.max(this.ack, this.snap.ack);
@@ -267,6 +269,15 @@ class Bot {
       this.windowFrom = now;
       this.inWindow = 0;
     }
+  }
+
+  /** The first it sees of a round that was on when it came. Once somebody is out it could only watch. */
+  cameLate() {
+    this.late = false;
+    const { players, timeLeft } = this.snap;
+    const alive = ((players.find((p) => p.id === this.id)?.flags ?? 0) & PF_ALIVE) !== 0;
+    console.error(`${stamp()} bot${this.n} came into the round with ${timeLeft} s left, ${alive ? 'alive' : 'to watch'}`);
+    if (!alive && !players.some((p) => p.flags & PF_ESCAPED)) this.fail('came into a round and was not alive in it');
   }
 
   /** Counts how often it was taken hold of and how often it broke free. */
@@ -383,7 +394,7 @@ class Bot {
   watch(now) {
     if (this.gone || this.rejected !== null) return;
     if (this.id === null) {
-      if (now - started > 10000) this.fail(`no Welcome from ${url}`);
+      if (now - this.madeAt > 10000) this.fail(`no Welcome from ${url}`);
     } else if (now - (this.lastSnapshot ?? this.joinedAt) > 2000) {
       this.fail('no snapshot for 2 s');
     }
@@ -424,7 +435,9 @@ function alone(bot) {
 
 const bots = [new Bot(0)];
 await alone(bots[0]);
-for (let n = 1; n < opts.count; n++) bots.push(new Bot(n));
+const atOnce = opts.late > 0 ? opts.count - 1 : opts.count;
+for (let n = 1; n < atOnce; n++) bots.push(new Bot(n));
+if (opts.late > 0) setTimeout(() => bots.push(Object.assign(new Bot(opts.count - 1), { late: true })), opts.late * 1000);
 // Phases and results are printed once, by the first bot to be let in.
 const elect = () => {
   const first = bots.find((b) => b.id !== null)?.n;

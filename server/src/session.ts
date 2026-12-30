@@ -12,7 +12,7 @@ import { RADIUS, type PlayerState } from './move.ts'
 import { at, f } from './num.ts'
 import { phase_wire, request_start } from './round.ts'
 import {
-  WORLD_ALLOWANCE, WORLD_FLICKER, world_blocks_for, world_broadcast, world_change_maze, world_clear_inputs,
+  WORLD_ALLOWANCE, WORLD_FLICKER, same_token, world_admits, world_blocks_for, world_broadcast, world_change_maze, world_clear_inputs,
   world_derive, world_discard_oldest, world_index, world_line_up, world_lobby_count, world_roster, world_send,
   world_send_events, world_spawn_point, type Outbound, type Player, type World,
 } from './world.ts'
@@ -35,6 +35,8 @@ export const SIGNAL_BURST_BYTES = 131_072
 const SIGNAL_REFILL_BYTES = 512
 /** The most characters of a name. The protocol has room for no more than as many bytes. */
 const SESSION_NAME = 16
+/** Ticks in which nothing grabs somebody who comes into a round that is on. */
+export const SESSION_LATE_IMMUNE = 90
 /** No spawn point with a player this close (metres) is free. */
 const SESSION_ELBOW_ROOM = f(2 * RADIUS)
 
@@ -180,8 +182,6 @@ function world_start(w: World, out: Outbound[]): void {
   world_send_events(w, ev, out)
 }
 
-const same_token = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i])
-
 /**
  * A repeat of a Hello already answered is ignored. A known token takes its player over, even from a connection that
  * still looks alive: a phone that changes networks is back before the server notices that the old connection died. A new
@@ -221,6 +221,10 @@ function world_hello(
     world_join(w, conn, id, token, session_name(name, id))
   }
   world_greet(w, conn, id, out)
+  // After the greeting, so that they know who that is, and the newcomer which maze.
+  if (known === null && w.players.at(-1)?.outcome === 'Inside') {
+    world_send_events(w, [{ kind: 'Joined', player: id }], out)
+  }
 }
 
 /**
@@ -281,18 +285,23 @@ function world_free_id(w: World): number | null {
   return null
 }
 
-/** Whoever arrives once the round is on watches until the next lobby. */
+/**
+ * Whoever arrives while the round is on is in it, on a spawn of the lobby room, if `world_admits` them. Else they watch
+ * until the next lobby.
+ */
 function world_join(w: World, conn: number, id: number, token: Uint8Array, name: string): void {
   const late = w.round.phase === 'Round' || w.round.phase === 'Results'
+  const inside = world_admits(w, token)
   const st: PlayerState = {
     pos: world_free_spawn(w, id), yaw: 0, pitch: 0, stamina: 1,
     winded: false, crouched: false, sprinting: false, flashlight: false,
   }
   w.players.push({
     id, conn, token, name, st,
-    outcome: late ? 'Spectating' : 'InLobby',
+    outcome: inside ? 'Inside' : late ? 'Spectating' : 'InLobby',
     seconds_left: 0, hold: 0, silent: 0, queue: [], accepted_seq: 0, last_seq: 0, last_view: w.tick, gone_ticks: 0,
-    interact_held: false, press_owed: false, struggle_down: false, grabs: 0, held: null, immune: 0, allowance: WORLD_ALLOWANCE,
+    interact_held: false, press_owed: false, struggle_down: false, grabs: 0, held: null,
+    immune: inside ? SESSION_LATE_IMMUNE : 0, allowance: WORLD_ALLOWANCE,
     signal_messages: SIGNAL_BURST, signal_bytes: SIGNAL_BURST_BYTES, signal_tick: w.tick,
   })
 }

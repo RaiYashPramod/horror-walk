@@ -49,8 +49,8 @@ export class GameState {
   players: PlayerSnap[] = []
   private readonly parts = new MapAssembler()
   private events: GameEvent[] = []
-  /** Who got out or was caught this round, by id. Once they are gone somebody else may have theirs. */
-  private readonly finished = new Map<number, string>()
+  /** Who got out or was caught this round, by id, one after another: once they are gone somebody else may have theirs. */
+  private readonly finished = new Map<number, string[]>()
 
   /** Null, which is what the codec makes of anything it does not know, changes nothing. */
   apply(m: ServerMsg | null): void {
@@ -143,19 +143,26 @@ export class GameState {
   }
 
   private finish(id: number): void {
-    const who = this.roster.get(id)
-    if (who && !this.finished.has(id)) this.finished.set(id, who.name)
+    const name = this.roster.get(id)?.name
+    if (name === undefined) return
+    const names = this.finished.get(id) ?? []
+    if (names.at(-1) !== name) this.finished.set(id, [...names, name])
   }
 
   /**
-   * Whoever finished and left keeps their row, while the id may be somebody's who came to watch: two rows with one id.
-   * Without having seen who it was, the first is better nameless than under the other's name.
+   * Whoever finished and left keeps their row, while the id may be somebody's who came after them: several rows with one
+   * id, in the order in which they had it. Without having seen who it was, a row is better nameless than under another's name.
    */
   private named(rows: readonly { id: number; outcome: number; secondsLeft: number }[]): ResultView[] {
-    const names = rows.map(({ id, outcome }) => {
-      const now = this.roster.get(id)?.name ?? '—'
-      if (outcome !== OUTCOME_ESCAPED && outcome !== OUTCOME_CAUGHT) return now
-      return this.finished.get(id) ?? (rows.filter((r) => r.id === id).length > 1 ? '—' : now)
+    const over = (outcome: number) => outcome === OUTCOME_ESCAPED || outcome === OUTCOME_CAUGHT
+    const names = rows.map((row) => {
+      const now = this.roster.get(row.id)?.name ?? '—'
+      if (!over(row.outcome)) return now
+      const same = rows.filter((r) => r.id === row.id)
+      const finishers = same.filter((r) => over(r.outcome))
+      const seen = this.finished.get(row.id) ?? []
+      // Whom we did not see finish did so before those we did.
+      return seen[finishers.indexOf(row) - finishers.length + seen.length] ?? (same.length > 1 ? '—' : now)
     })
     const known = tellApart(names.filter((name) => name !== '—'))
     return rows.map((r, i) => ({ ...r, name: names[i] === '—' ? '—' : known.shift()! }))

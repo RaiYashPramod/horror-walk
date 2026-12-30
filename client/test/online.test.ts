@@ -908,3 +908,44 @@ it('shows a breaker thrown by oneself on the noise meter, and not one by somebod
   for (let i = 0; i < 12; i++) frame(100)
   expect(metres()).toBe('0 m')
 })
+
+describe('coming into a round that is on', () => {
+  const line = () => (document.getElementById('hud-line')!.hidden ? null : document.getElementById('hud-line')!.textContent)
+  const joined = (player: number) => tell({ t: 'event', ev: { kind: 'joined', player } })
+
+  const shut = () => tell({ t: 'snapshot', snap: snapshot((tick += 2), [playerSnap(0, at.x, at.z), playerSnap(1, at.x + 3, at.z)], { doors: { gate: true, exit: false } }) })
+
+  it('tells the others who has come', () => {
+    tell({ t: 'roster', players: [{ id: 0, name: 'ana' }, { id: 1, name: 'Asha' }] })
+    joined(1)
+    snap()
+    frame()
+    expect(line()).toBe('Asha joined')
+  })
+
+  it('puts the newcomer in the maze, and tells them what is going on once they have clicked', async () => {
+    game.dispose()
+    entered.length = 0
+    input.active = false
+    tick = 0
+    game = await startOnline({ canvas: document.createElement('canvas'), createInput: () => input })
+    welcome()
+    sendMap(map)
+    joined(0)
+    for (let i = 0; i < 24; i++) {
+      shut()
+      frame()
+    }
+    expect([line(), document.getElementById('hud-stamina')!.hidden, document.getElementById('enter-prompt') !== null]).toEqual([null, false, true])
+    input.active = true
+    for (const tellIt of entered) tellIt(true)
+    shut()
+    frame()
+    expect(line()).toBe('Round in progress — find the others')
+    for (let i = 0; i < 60; i++) {
+      shut()
+      frame(100)
+    }
+    expect(line()).toBe('Find the breakers. Power the exit.')
+  })
+})

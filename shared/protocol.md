@@ -5,7 +5,8 @@ The contract between the server and the browser client. The server codec is
 
 Version 3 differs from version 2 in the Snapshot: each Player is 14 bytes instead of 11 (`grabs`, `struggle` and
 `struggle_left` at its end) and has flag bit7, and Entity `state` has 6, 7 and 8. In the Input, `buttons` bit4 has a
-meaning. No other message changed.
+meaning. Event has a new kind, 7 Joined. No other message changed, but a Hello during a round now makes a living player
+(see Coming in late).
 
 ## Framing and encoding
 
@@ -169,8 +170,9 @@ that predicts movement has to infer it: set when stamina reaches 0, cleared at 0
 | 4 | ExitOpen | — |
 | 5 | LightsFail | `stage u8` |
 | 6 | Countdown | `seconds u8` |
+| 7 | Joined | `player u8` (who has come into the round that is on) |
 
-BreakerThrown comes before the ExitOpen it causes. ExitOpen is sent once a round at most.
+Joined goes to everybody, the newcomer included, right after the newcomer's greeting. BreakerThrown comes before the ExitOpen it causes. ExitOpen is sent once a round at most.
 
 ### Playing a round
 
@@ -182,6 +184,12 @@ The server decides all of this; a client needs it to show the right thing.
   before the first Countdown event, and puts every player on a spawn. A maze does not change between
   Start and the next lobby, and nor does `needed`: a player who joins or reconnects after Start plays
   on what was chosen.
+- **Coming in late**: a Hello with a new token during the Round phase, if there is a place, puts a living player on a free
+  spawn of the lobby room, with full stamina, no `grabs`, and 90 ticks in which nothing grabs them. They get the same
+  greeting as anybody, and Joined follows it. The maze and `needed` stay as they are.
+  - Once anybody has escaped, and during the Results, a newcomer watches until the next lobby (Spectating), as does
+    everybody who comes back under a token that has been in this round and lost its place: caught or not, one token has
+    one life in a round. Within the reconnect window it resumes the player as they are, caught ones as caught.
 - **Lobby and Countdown**: the gate is shut, which keeps players in the lobby room. The countdown
   lasts 5 s (150 ticks); then the gate opens and the entity appears.
 - **Throwing a breaker**: hold interact for 60 ticks, within 1.5 m of the centre of the breaker's `B`
@@ -396,6 +404,7 @@ or open:
     83 04                    ExitOpen
     83 05 01                 LightsFail: stage 1
     83 06 05                 Countdown: 5 seconds
+    83 07 03                 Joined: player 3
 
 **Roster** — 0 `ana`, 1 `bo`:
 

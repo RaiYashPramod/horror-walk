@@ -18,6 +18,7 @@ import { World } from '../render/world'
 import { BREAKER_NOISE, NoiseLevel, noiseRadius } from '../sim/noise'
 import { nearest, type Opening, openings } from '../sim/openings'
 import { BTN_INTERACT, RADIUS, type Input, type Vec2 } from '../sim/types'
+import { NOTICE_MS } from '../ui/hud'
 import { setEnterPrompt } from '../ui/overlay'
 import { Screens, type Screen } from '../ui/screens'
 import { CatchScene } from './catchDriver'
@@ -156,6 +157,8 @@ export async function startOnline(opts: {
   /** Whether it is the player, who then hammers instead of walking. */
   let struggling = false
   let shovedAt = -Infinity
+  /** The player has come into a round that is on, and has not been told so yet. */
+  let late = false
   /** Whether the hand button is there. */
   let offered = false
   let interactWas = 0
@@ -267,6 +270,7 @@ export async function startOnline(opts: {
     exitPose = exit ? exitView(map, exit, EYE_STAND) : null
     exitUp = null
     noise.reset()
+    late = false
     gripped = 0
     grip(null)
     // Everything remembered of the old maze is about somewhere else.
@@ -397,7 +401,7 @@ export async function startOnline(opts: {
       turnView = false
       const { pos, yaw, pitch } = session.self!
       // Whoever reloads the page mid-round carries on looking where they were.
-      if (phase === PHASE_ROUND) input.face(yaw, pitch)
+      if (phase === PHASE_ROUND && !late) input.face(yaw, pitch)
       else input.face(yawToward(pos, nearest(gates, pos)?.centre ?? atrium))
     }
     controlled = session.controlling
@@ -493,6 +497,12 @@ export async function startOnline(opts: {
     shows.noise = playing ? noise.update(now) : null
     shows.escapes = Math.max(ESCAPES - (state.self()?.grabs ?? 0), 0)
     shows.held = heldName()
+    // Not before they can read it: whoever has just come has yet to click.
+    if (late && playing && input.active) {
+      late = false
+      hud.hud.notice('Round in progress — find the others', now)
+      hud.hud.roundStarted(now + NOTICE_MS)
+    }
     const mine = struggling ? state.self() : null
     hud.setStruggle(mine && { progress: mine.struggle, left: mine.struggleLeft })
     shows.me.pos = cam
@@ -593,6 +603,8 @@ export async function startOnline(opts: {
     for (let i = 0; seenNow.live && i < seenNow.events.length; i++) {
       const ev = seenNow.events[i]!
       if (ev.kind === 'exitOpen') hud.hud.exitOpened(now)
+      if (ev.kind === 'joined' && ev.player !== state.me) hud.hud.notice(`${state.roster.get(ev.player)?.name ?? 'Somebody'} joined`, now)
+      if (ev.kind === 'joined' && ev.player === state.me) late = true
       if (ev.kind === 'breakerThrown' && ev.player === state.me) noise.bang(BREAKER_NOISE, now)
     }
     playCues(stage, next, seenNow, places, sound.oneShot)

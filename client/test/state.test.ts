@@ -167,6 +167,21 @@ describe('GameState', () => {
     expect(names(late)).toEqual(['—', 'cy', 'bo'])
   })
 
+  it('has a row of their own for each of several who had one id, whoever of them was seen to finish', () => {
+    const rows = [{ id: 0, outcome: 3, secondsLeft: 0 }, { id: 0, outcome: 3, secondsLeft: 0 }, { id: 1, outcome: 2, secondsLeft: 9 }]
+    const both = new GameState()
+    const last = new GameState()
+    both.apply({ t: 'roster', players: [{ id: 0, name: 'Asha' }, { id: 1, name: 'bo' }] })
+    both.apply({ t: 'event', ev: { kind: 'caught', player: 0 } })
+    for (const s of [both, last]) {
+      s.apply({ t: 'roster', players: [{ id: 0, name: 'cy' }, { id: 1, name: 'bo' }] })
+      s.apply({ t: 'event', ev: { kind: 'joined', player: 0 } })
+      s.apply({ t: 'event', ev: { kind: 'caught', player: 0 } })
+      s.apply({ t: 'results', rows, teamScore: 109 })
+    }
+    expect([both, last].map((s) => s.results!.rows.map((r) => r.name))).toEqual([['Asha', 'cy', 'bo'], ['—', 'cy', 'bo']])
+  })
+
   it('keeps results with the names of the time', () => {
     const s = joined()
     s.apply({ t: 'roster', players: [{ id: 0, name: 'ana' }] })

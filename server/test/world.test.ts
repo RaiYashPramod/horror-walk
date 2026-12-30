@@ -680,7 +680,7 @@ test('world: a player who reaches the exit as the grab lands has escaped', () =>
 test('world: a player in the mall sees the entity only within 25 m, a spectator always', () => {
   const w = world_test_round(1)
   world_test_join(w, 2, 2)
-  expect(w.players[1]!.outcome).toBe('Spectating')
+  w.players[1]!.outcome = 'Spectating'
   w.players[0]!.st.pos = world_test_mid(5, 3)
   for (const [metres, visible] of [[30, false], [20, true], [25.5, false], [24.5, true]] as const) {
     w.ent = { ...entity_spawn(w.map, [], 7n, MAP_TEST_OPEN), pos: spot(2.75, 1.75 + metres) }
@@ -719,7 +719,7 @@ test('world: the same token within 299 ticks resumes the player', () => {
   expect(p.conn).toBe(7)
 })
 
-test('world: after 301 ticks the token is a stranger', () => {
+test('world: after 301 ticks the place is gone, and the token only gets one to watch from', () => {
   const w = world_test_round(2)
   w.on_close(1)
   const out = world_test_steps(w, 301)
@@ -765,7 +765,7 @@ test('world: a disconnected player can still be caught', () => {
 test("world: results list everyone with the team's score, then the lobby starts over", () => {
   const w = world_test_round(3)
   world_test_join(w, 4, 4)
-  expect(w.players[3]!.outcome).toBe('Spectating')
+  w.players[3]!.outcome = 'Spectating'
   w.round.exit_open = true
   // Player 1 gets out first, with 400 s left; player 0 with 90.
   w.round.phase_ticks = ROUND_TICKS - 400 * 30
