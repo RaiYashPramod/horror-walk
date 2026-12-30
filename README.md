@@ -44,6 +44,11 @@ With `--lan`, anyone on any network this machine is on can join.
 2. Find the breakers, grey boxes with a lever, and hold **E** at each. There are three, or two if you play alone.
 3. After the last one the exit opens, far away on the outer wall. Walk through it within eight minutes.
 4. Your torch and your running give you away. Walk, crouch, put the torch out, and hide inside hanging strips and cloths.
+   The meter above the bar at the bottom shows from how far you are heard; boxed in, it is loud enough to wake the ghost.
+5. When it sees you it charges, faster than you can run, but only for four seconds. Then it is out of breath: that is when
+   to get out of its sight.
+6. If it takes hold of you, hammer the space bar, or tap fast, to break free. That works twice a round, and the second time
+   takes more. The third time you are caught.
 
 | | Desktop | Phone (landscape) |
 |---|---|---|
@@ -52,6 +57,7 @@ With `--lan`, anyone on any network this machine is on can join.
 | Run | Shift | push the stick all the way |
 | Crouch | C or Ctrl | crouch button |
 | Shutter, breaker | E (hold for a breaker) | hand button |
+| Break free | hammer Space | tap anywhere, fast |
 | Torch | F | torch button |
 | Large map | hold Tab | tap the small map |
 | Menu | Esc | pause button |
@@ -90,6 +96,7 @@ Against a running server that nobody is playing on:
     node tools/smoke.mjs          # joining, moving, signalling, being turned away
     node tools/cheat.mjs          # a client that cheats gets nowhere
     node tools/bot.mjs 3          # three bots to play with
+    node tools/chase-stats.mjs    # no server: how chases go, over 300 simulated rounds
 
 They use port 8787, or `MALL_PORT`.
 
