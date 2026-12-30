@@ -1,8 +1,10 @@
 // What the Node tools share of the wire protocol (shared/protocol.md). Numbers are little-endian.
 
-export const HELLO = 1, INPUT = 2, PING = 3, START = 4;
+export const HELLO = 1, INPUT = 2, PING = 3, START = 4, SIGNAL_TO = 5;
 export const WELCOME = 0x81, SNAPSHOT = 0x82, EVENT = 0x83, ROSTER = 0x84, PONG = 0x85, RESULTS = 0x86, REJECT = 0x87,
-  MAP_DATA = 0x89;
+  MAP_DATA = 0x89, SIGNAL_FROM = 0x8a;
+/** The longest payload of a Signal. */
+export const MAX_SIGNAL = 16384;
 export const VERSION = 2;
 export const CAUGHT = 1, ESCAPED = 2, BREAKER_THROWN = 3, EXIT_OPEN = 4, LIGHTS_FAIL = 5, COUNTDOWN = 6;
 /** Flags of a player in a Snapshot. */
@@ -36,6 +38,8 @@ export function encodeInput({ seq, viewTick = 0, mx = 0, mz = 0, yaw = 0, pitch 
   v.setUint8(15, buttons);
   return new Uint8Array(v.buffer);
 }
+
+export const encodeSignal = (to, payload) => new Uint8Array([SIGNAL_TO, to, ...payload]);
 
 export function encodePing(nonce, clientMs) {
   const v = new DataView(new ArrayBuffer(9));

@@ -13,7 +13,7 @@ The contract between the server and the browser client. The server codec is
 - `n ×` means the preceding `n` records, back to back.
 - The server strips control characters and bidirectional controls from names, makes each run of spaces
   one, and calls whoever has nothing left `Player-n`. A Roster carries the result; the lengths stay as above.
-- A client message is at most 256 bytes. Server messages are not held to that; see MapData.
+- A client message is at most 256 bytes, but for a Signal, which is at most 16 386. Server messages are not held to that; see MapData.
 - The server rejects a client message with an unknown type, a short body, trailing bytes, a
   `name_len` above 16 or a name that is not UTF-8.
 
@@ -25,6 +25,7 @@ The contract between the server and the browser client. The server codec is
 | `0x02` | Input | `seq u32`, `view_tick u32`, `mx i8`, `mz i8`, `yaw u16`, `pitch i16`, `buttons u8` |
 | `0x03` | Ping | `nonce u32`, `client_ms u32` |
 | `0x04` | Start | — |
+| `0x05` | Signal | `to u8`, `payload` (1..16384 bytes, to the end of the message) |
 
 `buttons`: bit0 sprint, bit1 crouch, bit2 interact, bit3 flashlight. `mx`/`mz` in −127..127
 (strafe right +, forward +). `pitch` in −16384..16384 (±90°). `view_tick` = the server tick the
@@ -72,7 +73,7 @@ Reject 2.
 | 1001 | No frame for 30 s | reconnect |
 | 1002 | WebSocket framing violation | — |
 | 1008 | Protocol violation: undecodable message, message before Hello, no Hello in time | — |
-| 1009 | Message over 256 bytes | — |
+| 1009 | Message over 256 bytes (a Signal: over 16 386) | — |
 | 4001 | Taken over by a newer connection with the same token | **not** reconnect |
 
 ## Server → client
@@ -87,12 +88,16 @@ Reject 2.
 | `0x86` | Results | `n u8`, `n × (id u8, outcome u8, seconds_left u16)`, `team_score u16` |
 | `0x87` | Reject | `reason u8` (1 full, 2 version, 3 bad hello) |
 | `0x89` | MapData | `part u8`, `parts u8`, then a piece of the map (below) |
+| `0x8a` | Signal | `from u8`, `payload` (1..16384 bytes, to the end of the message) |
 
 The server never sends `0x88` in version 2.
 
 `seed_lo` is the low 32 bits of the map's `seed` (0 for a map made by hand). It is informational:
 the map itself arrives in MapData, which always follows Welcome. It is the seed at the time of the
 Welcome: later mazes have their own, in MapData.
+
+Signal was added within version 2. No other message changed, a client that does not know `0x8a` ignores it as below, and
+a client is served by the very server it talks to, so none sends `0x05` to a server that does not know it.
 
 ### Unknown values
 
@@ -189,6 +194,22 @@ The server decides all of this; a client needs it to show the right thing.
 - **End**: the round lasts 8 minutes (14 400 ticks) at most and ends early when nobody is left in the
   maze. Whoever is still inside when time runs out is caught. Results are shown for 15 s (450
   ticks), then the next lobby opens.
+
+### Signal
+
+Players' browsers send voice straight to each other (WebRTC). To set that up they exchange short messages by way of
+the server, which never sees any sound.
+
+- A Signal from a player goes to player `to` and nobody else. `from` is filled in by the server.
+- It is dropped without notice if `to` is the sender, or nobody who is connected.
+- The payload is opaque to the server. Clients must treat it as coming from a stranger. What this client puts in it is
+  in `client/src/voice/signal.ts`.
+- **Rate**: 120 messages and 128 KiB at once, refilled by 15 messages and 15 KiB a second, for each player and apart
+  from the input rate. A new connection does not refill it. What is over it is dropped without notice, so a client must
+  try again by itself when nothing comes of a Signal.
+- As with anything but Hello, a Signal before joining closes the connection with 1008.
+
+The servers for `RTCPeerConnection` come over HTTP: `GET /ice` answers `{"iceServers":[…]}`, not to be cached.
 
 ### MapData
 
@@ -300,6 +321,14 @@ Hex bytes in wire order; spaces separate fields.
 **Start**:
 
     04
+
+**Signal** from a client, for player 2, payload `hi`:
+
+    05 02 6869
+
+**Signal** from the server, sent by player 0, payload `hi`:
+
+    8a 00 6869
 
 **Welcome** — ver 2, player 2, tick 300, 30 Hz, 15 Hz, Lobby, seed_lo 1, flicker seed
 `0xdeadbeef`:

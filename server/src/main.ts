@@ -6,6 +6,10 @@
 //   MALL_ORIGINS           pages that may connect, such as https://a.com,https://b.com (only the server's own)
 //   MALL_MAX_PER_ADDR      game connections one address may have at a time (8)
 //   MALL_TRUST_PROXY=1     behind a proxy: take the client's address from its headers
+//   MALL_TURN_URLS, MALL_TURN_USERNAME, MALL_TURN_CREDENTIAL
+//                          TURN servers for voice, separated by commas, and the login for them (none)
+//   MALL_CF_TURN_KEY_ID, MALL_CF_TURN_API_TOKEN
+//                          the same from Cloudflare, with logins that run out (none)
 //   MALL_STATS=1           once a minute, the mean and worst time of a tick on stderr
 //
 // Exit status: 0 after SIGTERM or SIGINT, 1 if it cannot start, 101 if it fails later.
@@ -13,6 +17,7 @@ import { access, constants } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chosen_admission, chosen_port, io_reason } from './config.ts'
+import { chosen_turn, ice_source } from './ice.ts'
 import { describe_error } from './log.ts'
 import { GameServer } from './server.ts'
 
@@ -31,6 +36,12 @@ if (typeof admission === 'string') {
   process.exit(1)
 }
 
+const turn = chosen_turn(env)
+if (typeof turn === 'string') {
+  console.error(`mall-server: ${turn}`)
+  process.exit(1)
+}
+
 const page = join(root, 'index.html')
 try {
   await access(page, constants.R_OK)
@@ -39,7 +50,7 @@ try {
   console.error(`mall-server: warning: cannot read '${page}' (${io_reason(err)}); is MALL_ROOT right?`)
 }
 
-const server = new GameServer({ root, admission, stats: env.MALL_STATS === '1' })
+const server = new GameServer({ root, admission, ice: ice_source(turn), stats: env.MALL_STATS === '1' })
 try {
   await server.listen(port, host)
 } catch (err) {

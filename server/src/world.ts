@@ -101,6 +101,10 @@ export interface Player {
   press_owed: boolean
   /** Inputs this player may still have applied; see `WORLD_ALLOWANCE`. */
   allowance: number
+  /** Messages and bytes they may still have passed on, as of `signal_tick`. A new connection does not refill them. */
+  signal_messages: number
+  signal_bytes: number
+  signal_tick: number
 }
 
 /** Send `bytes` to `conn`, unless empty, then close it if there is a code. */

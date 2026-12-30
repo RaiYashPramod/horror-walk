@@ -1,6 +1,7 @@
 // The server's loop: one thread, all state owned by it. A turn runs when the next tick is due and after
 // sockets have had something to say, and always does the same things in the same order.
 import type { Admission } from './config.ts'
+import type { IceSource } from './ice.ts'
 import { LogGate, describe_error, type Log } from './log.ts'
 import { TICK_NS, TickStats, Ticker } from './ticker.ts'
 import { CLOSE_INTERNAL, Net, type NetEvent } from './transport.ts'
@@ -12,6 +13,8 @@ export type Game = Pick<World, 'on_open' | 'on_message' | 'on_close' | 'is_joine
 export interface ServerOptions {
   root: string
   admission?: Admission
+  /** What `/ice` tells of; without it, public STUN servers. */
+  ice?: IceSource
   /** Print the cost of ticks once a minute. */
   stats?: boolean
   log?: Log
@@ -40,7 +43,9 @@ export class GameServer {
     this.now = opts.now ?? process.hrtime.bigint
     this.make_world = opts.make_world ?? ((now_ns) => World.new(now_ns, now_ns))
     this.stats = opts.stats ? new TickStats() : null
-    this.net = new Net({ root: opts.root, admission: opts.admission, log: this.log, now: this.now, wake: () => this.wake() })
+    this.net = new Net({
+      root: opts.root, admission: opts.admission, ice: opts.ice, log: this.log, now: this.now, wake: () => this.wake(),
+    })
     this.world = this.make_world(this.now())
     this.ticker = new Ticker(this.now(), TICK_NS)
   }

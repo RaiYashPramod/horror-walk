@@ -3,7 +3,8 @@
 // methods of `World` in all but place.
 import { Bytes } from './bytes.ts'
 import {
-  C_HELLO, decode_client, encode_map_data, encode_pong, encode_reject, encode_welcome, type GameEvent, type Input,
+  C_HELLO, decode_client, encode_map_data, encode_pong, encode_reject, encode_signal, encode_welcome, type GameEvent,
+  type Input,
 } from './codec.ts'
 import { dist, type Vec2 } from './map.ts'
 import { MAZE_BLOCK } from './maze.ts'
@@ -22,6 +23,16 @@ const SESSION_SNAP_HZ = 15
 export const SESSION_MAX_PLAYERS = 4
 /** Inputs a player may have waiting. */
 const SESSION_QUEUE = 8
+/**
+ * What a player may have passed on to others, apart from their inputs: so many messages and bytes at once, and so many
+ * more each tick (15 messages and 15 KiB a second). Setting up voice with three others takes about 60 messages and
+ * 25 KiB. Three players who use up all their bytes on the fourth stay far below `MAX_OUTBOX`, at which that one would
+ * be dropped.
+ */
+export const SIGNAL_BURST = 120
+const SIGNAL_REFILL = 0.5
+export const SIGNAL_BURST_BYTES = 131_072
+const SIGNAL_REFILL_BYTES = 512
 /** The most characters of a name. The protocol has room for no more than as many bytes. */
 const SESSION_NAME = 16
 /** No spawn point with a player this close (metres) is free. */
@@ -99,6 +110,9 @@ export function session_on_message(
     case 'Start':
       world_start(w, out)
       break
+    case 'Signal':
+      world_relay_signal(w, at(w.players, i), msg.to, msg.payload, out)
+      break
     default:
       msg satisfies never
   }
@@ -121,6 +135,26 @@ function world_reject(w: World, conn: number, reason: number, out: Outbound[]): 
   const bytes = new Bytes()
   encode_reject(bytes, reason)
   world_dismiss(w, conn, bytes, SESSION_CLOSE_NORMAL, out)
+}
+
+/**
+ * Passes `payload` on to player `to` unread, under the sender's own id. Dropped without a word if there is no such player
+ * on a connection, or if it is more than `p` may send.
+ */
+function world_relay_signal(w: World, p: Player, to: number, payload: Uint8Array, out: Outbound[]): void {
+  const ticks = (w.tick - p.signal_tick) >>> 0
+  p.signal_tick = w.tick
+  p.signal_messages = Math.min(p.signal_messages + ticks * SIGNAL_REFILL, SIGNAL_BURST)
+  p.signal_bytes = Math.min(p.signal_bytes + ticks * SIGNAL_REFILL_BYTES, SIGNAL_BURST_BYTES)
+  if (p.signal_messages < 1 || p.signal_bytes < payload.length) return
+  p.signal_messages -= 1
+  p.signal_bytes -= payload.length
+  const i = world_index(w, to)
+  const conn = i === null || to === p.id ? null : at(w.players, i).conn
+  if (conn === null) return
+  const bytes = new Bytes()
+  encode_signal(bytes, p.id, payload)
+  world_send(conn, bytes, out)
 }
 
 /** Stale and repeated inputs are ignored; a full queue loses its oldest. */
@@ -259,6 +293,7 @@ function world_join(w: World, conn: number, id: number, token: Uint8Array, name:
     outcome: late ? 'Spectating' : 'InLobby',
     seconds_left: 0, hold: 0, silent: 0, queue: [], accepted_seq: 0, last_seq: 0, last_view: w.tick, gone_ticks: 0,
     interact_held: false, press_owed: false, allowance: WORLD_ALLOWANCE,
+    signal_messages: SIGNAL_BURST, signal_bytes: SIGNAL_BURST_BYTES, signal_tick: w.tick,
   })
 }
 

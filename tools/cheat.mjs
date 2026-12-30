@@ -12,13 +12,15 @@
 // breaker through a wall, in up to N rounds (12) in all; if it is never got to, that check is NOT PROVEN. Takes
 // two to ten minutes; exits 1 on a violation or a check that could not be made (a check not proven
 // is let pass with --allow-unproven), and 2 if somebody is already there, unless given --force.
+//
+// Last come the messages for setting up voice: under another's name, too big, too many, to nobody, and before joining.
 import { BREAKER_REACH, distance, Maze, yawTo } from './lib/maze.mjs';
 import { throughWallUnproven } from './lib/unproven.mjs';
 import { refuseIfFull, refuseIfOccupied } from './lib/occupied.mjs';
 import {
   START, WELCOME, SNAPSHOT, EVENT, ROSTER, REJECT, MAP_DATA, PHASES, BTN_SPRINT, BTN_INTERACT, BTN_FLASH, COUNTDOWN as COUNTING,
-  BREAKER_THROWN, ESCAPED, HOLD_TICKS, PF_CAUGHT, PF_ESCAPED,
-  newToken, encodeHello, encodeInput, encodePing, decodeRoster, decodeSnapshot, MapReader,
+  BREAKER_THROWN, ESCAPED, HOLD_TICKS, PF_CAUGHT, PF_ESCAPED, SIGNAL_FROM, MAX_SIGNAL,
+  newToken, encodeHello, encodeInput, encodePing, encodeSignal, decodeRoster, decodeSnapshot, MapReader,
 } from './lib/proto.mjs';
 
 const HOST = `${process.env.MALL_HOST ?? '127.0.0.1'}:${process.env.MALL_PORT ?? '8787'}`;
@@ -46,7 +48,7 @@ const say = (text) => console.log(`[${((performance.now() - started) / 1000).toF
 class Client {
   constructor(name, token = newToken()) {
     Object.assign(this, {
-      name, token, id: null, snap: null, maps: new MapReader(), maze: null, closed: null, events: [], seq: 0, rejected: null, roster: null,
+      name, token, id: null, snap: null, maps: new MapReader(), maze: null, closed: null, events: [], seq: 0, rejected: null, roster: null, signals: [],
       onSnapshot: () => {}, onMaze: () => {},
     });
     this.ws = new WebSocket(`ws://${HOST}/ws`);
@@ -66,6 +68,7 @@ class Client {
     switch (m.getUint8(0)) {
       case WELCOME: this.id = m.getUint8(2); break;
       case ROSTER: this.roster ??= m; break;
+      case SIGNAL_FROM: this.signals.push({ from: m.getUint8(1), text: new TextDecoder().decode(new Uint8Array(m.buffer, 2)) }); break;
       case REJECT: this.rejected = m.getUint8(1); break;
       case SNAPSHOT: this.snap = decodeSnapshot(m); this.onSnapshot(this.snap); break;
       case EVENT:
@@ -217,7 +220,7 @@ function wallHits(list) {
   return hits;
 }
 
-const LETTERS = 'abcijkldfgh';
+const LETTERS = 'abcijkldfghmnopq';
 const verdicts = new Map();
 function verdict(letter, ok, text) {
   // What went wrong once is not made good by a later round.
@@ -449,6 +452,56 @@ async function beCaught() {
     + `${observer.snap.timeLeft} s left of ${firstLeft}`);
 }
 
+/** What players' browsers tell each other to set up voice goes through the server, which must not take a cheater's word for anything. */
+async function signalAttacks() {
+  const c = await join('cheater', cheater.token);
+  const bytes = (text) => new TextEncoder().encode(text);
+  const got = () => observer.signals.splice(0);
+  got();
+
+  // (m) Another's name can only go into the payload; and what is meant for one player goes to no other.
+  c.send(encodeSignal(observer.id, [SIGNAL_FROM, observer.id, ...bytes('forged')]));
+  c.send(encodeSignal(observer.id, bytes('own')));
+  await until('the signals', () => observer.signals.length === 2, 3000).catch(() => {});
+  const named = got();
+  verdict('m', named.length === 2 && named.every((s) => s.from === c.id) && named[1].text === 'own' && c.signals.length === 0,
+    `forged sender: ${named.length} arrived, all from player ${[...new Set(named.map((s) => s.from))]} (want ${c.id}), ${c.signals.length} came back`);
+
+  // (n) To nobody, to everybody one could think of, and to oneself.
+  for (let to = 0; to < 256; to += to < 8 ? 1 : 31) if (to !== observer.id) c.send(encodeSignal(to, bytes('nobody')));
+  await sleep(500);
+  verdict('n', c.closed === null && !observer.closed && got().length === 0 && c.signals.length === 0,
+    `to players who do not exist, and to themselves: ${c.signals.length} came back, close ${c.closed} (want none)`);
+
+  // (o) A flood: what gets through is the allowance, and the cheater's place in the game is not touched by it.
+  await sleep(9000);
+  const size = 1000;
+  const from = performance.now();
+  for (let i = 0; i < 2000; i++) c.send(encodeSignal(observer.id, new Uint8Array(size)));
+  const tickThen = observer.snap.tick;
+  await sleep(1500);
+  const seconds = (performance.now() - from) / 1000;
+  const most = 120 + 15 * (seconds + 1);
+  const flooded = got().length;
+  verdict('o', flooded >= 100 && flooded <= most && !observer.closed && observer.snap.tick - tickThen >= 30,
+    `2000 signals at once: ${flooded} got through (at most ${Math.floor(most)}), the observer played on for ${observer.snap.tick - tickThen} ticks`);
+
+  // (p) One byte more than is allowed.
+  await sleep(4000);
+  got();
+  c.send(encodeSignal(observer.id, new Uint8Array(MAX_SIGNAL + 1)));
+  await until('the close after too big a signal', () => c.closed !== null, 3000).catch(() => {});
+  verdict('p', c.closed === 1009 && !observer.closed && got().length === 0, `${MAX_SIGNAL + 1} bytes: closed with ${c.closed} (want 1009)`);
+  c.close();
+
+  // (q) Before joining.
+  const stranger = new Client('stranger');
+  stranger.ws.onopen = () => stranger.send(encodeSignal(observer.id, bytes('hello')));
+  await until('the close after a signal from a stranger', () => stranger.closed !== null, 3000).catch(() => {});
+  verdict('q', stranger.closed === 1008 && got().length === 0, `before joining: closed with ${stranger.closed} (want 1008)`);
+  stranger.close();
+}
+
 async function bothJoin() {
   // The same players come back every round. Under new tokens they would find their own places still taken: whoever was
   // caught is kept until the results are over.
@@ -523,6 +576,8 @@ async function main() {
     `garbage bytes: player closed with ${back.closed}, stranger with ${stranger.closed} (want 1008)`);
   back.close();
   stranger.close();
+
+  await signalAttacks();
 
   const tickThen = observer.snap.tick;
   await sleep(1000);

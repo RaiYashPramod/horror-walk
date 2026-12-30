@@ -28,6 +28,7 @@ export const C_HELLO = 0x01
 const C_INPUT = 0x02
 const C_PING = 0x03
 const C_START = 0x04
+export const C_SIGNAL = 0x05
 
 const S_WELCOME = 0x81
 const S_SNAPSHOT = 0x82
@@ -37,6 +38,10 @@ const S_PONG = 0x85
 const S_RESULTS = 0x86
 const S_REJECT = 0x87
 const S_MAP_DATA = 0x89
+const S_SIGNAL = 0x8a
+
+/** The most bytes that one player may have passed on to another in one message. */
+export const MAX_SIGNAL = 16384
 
 export interface Input {
   seq: number
@@ -57,6 +62,8 @@ export type ClientMsg =
   | { kind: 'Input'; inp: Input }
   | { kind: 'Ping'; nonce: number; client_ms: number }
   | { kind: 'Start' }
+  /** `payload` is a view of the message. */
+  | { kind: 'Signal'; to: number; payload: Uint8Array }
 
 export interface PlayerSnap {
   id: number
@@ -205,6 +212,14 @@ function read_ping(r: Reader): ClientMsg | null {
   return { kind: 'Ping', nonce, client_ms }
 }
 
+function read_signal(r: Reader): ClientMsg | null {
+  const to = r.u8()
+  const size = r.remaining()
+  if (to === null || size < 1 || size > MAX_SIGNAL) return null
+  const payload = r.take(size)
+  return payload && { kind: 'Signal', to, payload }
+}
+
 /** Null on anything malformed, including an unknown type or trailing bytes. */
 export function decode_client(bytes: Uint8Array): ClientMsg | null {
   const r = new Reader(bytes)
@@ -214,6 +229,7 @@ export function decode_client(bytes: Uint8Array): ClientMsg | null {
   else if (kind === C_INPUT) msg = read_input(r)
   else if (kind === C_PING) msg = read_ping(r)
   else if (kind === C_START) msg = { kind: 'Start' }
+  else if (kind === C_SIGNAL) msg = read_signal(r)
   if (r.remaining() !== 0) return null
   return msg
 }
@@ -331,6 +347,12 @@ export function encode_results(out: Bytes, r: Results): void {
 export function encode_reject(out: Bytes, reason: number): void {
   out.push_byte(S_REJECT)
   out.push_byte(reason)
+}
+
+export function encode_signal(out: Bytes, from: number, payload: Uint8Array): void {
+  out.push_byte(S_SIGNAL)
+  out.push_byte(from)
+  out.push_bytes(payload)
 }
 
 /** The cells of `m` as `(count, kind)` pairs, row-major; a run goes on into the next row. */

@@ -6,7 +6,9 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
+import { C_SIGNAL, MAX_SIGNAL } from './codec.ts'
 import { DEFAULT_ADMISSION, type Admission } from './config.ts'
+import { STUN_ONLY, type IceSource } from './ice.ts'
 import { LogGate, type Log } from './log.ts'
 import { open_static } from './static.ts'
 
@@ -26,8 +28,9 @@ export const NET_IDLE_NS = 30_000_000_000n
 export const NET_LINGER_NS = 1_000_000_000n
 /** A peer with more than this queued is not reading and gets dropped. */
 export const MAX_OUTBOX = 1_048_576
-/** Largest client message, fragmented or not. */
+/** Largest client message, fragmented or not, except a Signal: that has a type and a target before its payload. */
 const MAX_MESSAGE = 256
+const MAX_SIGNAL_MESSAGE = 2 + MAX_SIGNAL
 const MAX_REQUEST_HEAD = 8192
 /** With this much read from one peer in a turn, the rest waits for the next. */
 const READ_CHUNK = 16384
@@ -42,6 +45,7 @@ const CLOSE_IDLE = 1001
 const CLOSE_NORMAL = 1000
 const CLOSE_TEXT = 1003
 const CLOSE_NO_HELLO = 1008
+const CLOSE_TOO_BIG = 1009
 export const CLOSE_INTERNAL = 1011
 
 export type NetEvent =
@@ -81,6 +85,8 @@ interface Conn {
 export interface NetOptions {
   root: string
   admission?: Admission | undefined
+  /** Answers `/ice`. */
+  ice?: IceSource | undefined
   log: Log
   now: () => bigint
   /** Called when there is an event to take. */
@@ -103,7 +109,7 @@ export class Net {
     this.opts = opts
     this.admission = opts.admission ?? DEFAULT_ADMISSION
     this.wss = new WebSocketServer({
-      noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: MAX_MESSAGE, autoPong: false,
+      noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: MAX_SIGNAL_MESSAGE, autoPong: false,
       // Text is refused whatever is in it.
       skipUTF8Validation: true, handleProtocols: () => false, WebSocket: PeerSocket,
     })
@@ -269,7 +275,8 @@ export class Net {
       return
     }
     c.answered = true
-    this.serve_file(c, path).catch(() => c.socket.destroy())
+    const served = path === '/ice' ? this.serve_ice(c) : this.serve_file(c, path)
+    served.catch(() => c.socket.destroy())
   }
 
   private on_upgrade(req: IncomingMessage, head: Buffer): void {
@@ -335,6 +342,14 @@ export class Net {
     this.end_response(c)
   }
 
+  /** The STUN and TURN servers for voice, as `RTCPeerConnection` takes them. Nobody may keep it: the logins run out. */
+  private async serve_ice(c: Conn): Promise<void> {
+    const body = JSON.stringify({ iceServers: await (this.opts.ice ?? STUN_ONLY)() })
+    const head = response_head('200 OK', 'application/json', Buffer.byteLength(body), 'Cache-Control: no-store\r\n')
+    await write(c.socket, head + body)
+    this.end_response(c)
+  }
+
   private end_response(c: Conn): void {
     c.socket.end(() => {
       c.deadline_ns = this.opts.now() + NET_LINGER_NS
@@ -356,7 +371,8 @@ export class Net {
     ws.on('message', (data: Buffer, binary: boolean) => {
       if (!c.open) return
       this.heard(c, data.length)
-      if (binary) this.push({ kind: 'Message', conn: c.id, payload: data })
+      if (binary && data.length > MAX_MESSAGE && data[0] !== C_SIGNAL) this.close(c.id, CLOSE_TOO_BIG)
+      else if (binary) this.push({ kind: 'Message', conn: c.id, payload: data })
       else this.close(c.id, CLOSE_TEXT)
     })
     ws.on('ping', (data: Buffer) => {
@@ -381,8 +397,8 @@ export class Net {
   }
 }
 
-function response_head(status: string, type: string, length: number): string {
-  return `HTTP/1.1 ${status}\r\nContent-Type: ${type}\r\nContent-Length: ${length}\r\nConnection: close\r\n\r\n`
+function response_head(status: string, type: string, length: number, more = ''): string {
+  return `HTTP/1.1 ${status}\r\nContent-Type: ${type}\r\nContent-Length: ${length}\r\n${more}Connection: close\r\n\r\n`
 }
 
 /** Resolves when the system has taken `data`, and rejects if the socket is gone. */
