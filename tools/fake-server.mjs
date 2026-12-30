@@ -8,8 +8,8 @@
 // to join is put next to it, the second up to 8 m off in plain sight, and `after` seconds into the round it takes the
 // first. That is under a corridor's working tube, in an unlit corridor, in a breaker room that has its power, or hiding behind
 // what hangs on a wall.
-// --struggle has it charge at whoever joined first, `after` seconds into the round, and take hold of them: 14 presses in 4 s
-// to break free, 22 the second time, and the third is the end. Once free they have it stunned, then out of breath, and
+// --struggle has it charge at whoever joined first, `after` seconds into the round, and take hold of them: 16 presses in 4 s
+// to break free, 26 the second time, and the third is the end. Once free they have it stunned, then out of breath, and
 // then it charges again. With =mate it is the bot that is taken, breaks free twice and is caught.
 // It starts in the sample maze `maze` and goes on to the next one after every round. `needed` breakers open the exit.
 // --parts cuts every map into that many messages, and the first `badmaps` maps sent are corrupt.
@@ -318,7 +318,7 @@ function stageStruggle(e) {
   const next = dist(e.pos, p.st.pos) < 1.2 ? p.st.pos : step(e, e.pos, p.st.pos)
   if (!next) return
   const d = dist(e.pos, next)
-  const way = Math.min((e.state === 3 ? 5 : 2) / 30 / Math.max(d, 0.001), 1)
+  const way = Math.min((e.state === 3 ? 4.6 : 2) / 30 / Math.max(d, 0.001), 1)
   e.yaw = yawTo(e.pos, next)
   e.pos = { x: e.pos.x + (next.x - e.pos.x) * way, z: e.pos.z + (next.z - e.pos.z) * way }
 }

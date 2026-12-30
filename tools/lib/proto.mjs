@@ -14,7 +14,7 @@ export const UNITS_PER_M = 400;
 /** A breaker is thrown by holding Interact for this many ticks. */
 export const HOLD_TICKS = 60;
 /** A held player has so long to break free, by so many presses at the first grab of a round and at the second. */
-export const STRUGGLE_TICKS = 120, STRUGGLE_PRESSES = [14, 22];
+export const STRUGGLE_TICKS = 120, STRUGGLE_PRESSES = [16, 26];
 /** Sizes in a Snapshot. */
 const HEADER = 19, PLAYER = 14;
 export const PHASES = ['Lobby', 'Countdown', 'Round', 'Results'];

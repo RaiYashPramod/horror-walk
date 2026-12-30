@@ -178,9 +178,9 @@ function entity_test_spells(paces: readonly number[]): [metres_per_s: number, ti
   return spells
 }
 
-test('it charges at 5 m/s for 120 ticks and then goes at 2 m/s for 150, 120 or 90 by stage, over and over', () => {
+test('it charges at 4.6 m/s for 120 ticks and then goes at 2 m/s for 150, 120 or 90 by stage, over and over', () => {
   for (const [stage, rest] of [[0, 150], [1, 120], [2, 90], [255, 90]] as const) {
-    expect(entity_test_spells(entity_test_paces(stage, 2 * (120 + rest)))).toEqual([[5, 120], [2, rest], [5, 120], [2, rest]])
+    expect(entity_test_spells(entity_test_paces(stage, 2 * (120 + rest)))).toEqual([[4.6, 120], [2, rest], [4.6, 120], [2, rest]])
   }
 })
 
@@ -504,7 +504,7 @@ function entity_test_trace(seed: bigint): Vec2[] {
     const prev = e.pos
     if (entity_step(e, m, players, noises, t, 2, MAP_TEST_OPEN).grabbed !== null) entity_confirm_grab(e)
     check(!blocked(m, cell_of(m, e.pos), MAP_TEST_OPEN), `in a wall at tick ${t}`)
-    check(dist(prev, e.pos) <= 5 / 30 + 0.001, `too fast at tick ${t}`)
+    check(dist(prev, e.pos) <= 4.6 / 30 + 0.001, `too fast at tick ${t}`)
     trace.push(e.pos)
   }
   return trace

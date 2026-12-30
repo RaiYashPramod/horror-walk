@@ -44,7 +44,7 @@ export function entityClip(state: number, feeding: boolean): string {
 
 /** How fast it goes through its clip: in a charge, and with no breath left. */
 export function entityPace(state: number): number {
-  return state === ENTITY_HUNT ? 1.25 : state === ENTITY_WINDED ? 0.55 : 1
+  return state === ENTITY_HUNT ? 1.15 : state === ENTITY_WINDED ? 0.55 : 1
 }
 
 /** Radians it is bent over by, heaving for breath or reeling, at `timeMs`. */

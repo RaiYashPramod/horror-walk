@@ -53,9 +53,9 @@ function mash(w: World, times: number): number {
 
 const me = (s: Snapshot) => s.players[0]!
 
-test('struggle: the first grab takes 14 presses, the second 22, and from the third there is none', () => {
-  expect([1, 2, 3, 4].map((n) => struggle_new(n)?.need ?? null)).toEqual([14, 22, null, null])
-  for (const [grab, need] of [[1, 14], [2, 22]] as const) {
+test('struggle: the first grab takes 16 presses, the second 26, and from the third there is none', () => {
+  expect([1, 2, 3, 4].map((n) => struggle_new(n)?.need ?? null)).toEqual([16, 26, null, null])
+  for (const [grab, need] of [[1, 16], [2, 26]] as const) {
     const { w, p } = held(grab)
     expect([p.grabs, p.outcome, p.held!.need, p.held!.left]).toEqual([grab, 'Inside', need, STRUGGLE_TICKS])
     mash(w, need - 1)
@@ -82,7 +82,7 @@ test('struggle: without enough presses it ends after 120 ticks, as any catch doe
 
 test('struggle: the last press may come in the last tick', () => {
   const { w, p } = held()
-  mash(w, 13)
+  mash(w, 15)
   while (p.held!.left > 1) tick(w)
   tick(w, BTN_STRUGGLE)
   expect([p.held, p.outcome]).toEqual([null, 'Inside'])
@@ -184,7 +184,7 @@ test('struggle: free, they have stamina, 60 ticks in which nothing grabs them, a
   p.st.winded = true
   const e = world_test_entity(w)
   const { pos } = e
-  mash(w, 14)
+  mash(w, 16)
   expect(p.held).toBeNull()
   expect(p.st.stamina).toBeGreaterThanOrEqual(0.5)
   expect(p.st.winded).toBe(false)
@@ -241,14 +241,14 @@ test('struggle: taking the player over on another connection lets it go on', () 
 
 test('struggle: everybody is told who is held, how far they are and how long they have', () => {
   const { w } = held()
-  mash(w, 7)
+  mash(w, 8)
   const snaps = world_test_steps(w, 2)
   for (const conn of [1, 2]) {
     const s = world_test_snaps(snaps, conn).at(-1)!
     expect(me(s).flags & WORLD_HELD).toBe(WORLD_HELD)
     expect([me(s).grabs, me(s).struggle, s.players[1]!.grabs, s.players[1]!.flags & WORLD_HELD]).toEqual([1, 127, 0, 0])
     expect(me(s).struggle_left).toBeLessThan(STRUGGLE_TICKS - 20)
-    expect(me(s).struggle_left).toBeGreaterThan(STRUGGLE_TICKS - 26)
+    expect(me(s).struggle_left).toBeGreaterThan(STRUGGLE_TICKS - 29)
   }
   const near = world_test_snaps(snaps, 1).at(-1)!
   expect(near.entity!.state).toBe(7)

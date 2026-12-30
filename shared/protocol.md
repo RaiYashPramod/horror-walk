@@ -208,7 +208,7 @@ The server decides all of this; a client needs it to show the right thing.
   not is not heard. Walls in between halve that. Any noise it hears draws the entity, unless it hunts or is on its way to
   a louder one. While it is Dormant only one that carries further than 6 m does, of what a player does: running and
   throwing a breaker.
-- **The chase**: on seeing a player the entity charges (state Hunt) at 5 m/s for 120 ticks. Then it is out of breath
+- **The chase**: on seeing a player the entity charges (state Hunt) at 4.6 m/s for 120 ticks. Then it is out of breath
   (Winded), at 2 m/s for 150 ticks, or 120 in light stage 1 and 90 in stage 2, and still comes after them. With its
   breath back it charges again as soon as it sees them. If it has not seen them for 60 ticks, it searches around where it
   last did for 240.
@@ -219,7 +219,7 @@ The server decides all of this; a client needs it to show the right thing.
   - A press is the struggle button going from up to down between one Input and the next, in the order of `seq`. Discarded
     Inputs count too. Kept down it is one press; presses while not held are none. At most 12 count in any 30 ticks, and
     the rest are dropped without notice.
-  - The first grab of a round takes 14 presses and the second 22, within 120 ticks. From the third grab on there is no
+  - The first grab of a round takes 16 presses and the second 26, within 120 ticks. From the third grab on there is no
     struggle: it is a catch.
   - Enough presses: the player is free, with a `stamina` of at least 0.5, not `winded`, and cannot be grabbed for 60
     ticks. The entity is Stunned where it stands for 120 ticks, and then searches around there.

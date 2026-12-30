@@ -20,12 +20,12 @@ still comes without notice.
   sign: **EXIT / निकास**. Walk through it.
 - **The ghost** sees you further off with your torch on, and hears you run. Walk, crouch and put the torch out to
   be missed. Hanging plastic strips and cloths are cover: crouch *inside* them to be hidden.
-- **When it sees you it charges** for four seconds, faster than you can run. Then it is out of breath and slow for five:
+- **When it sees you it charges** for four seconds, a little faster than you can run. Then it is out of breath and slow for five:
   you hear it wheeze. Round a corner and out of its sight, it loses you after two seconds and searches where it saw you last.
 - **The noise meter**, above the bar at the bottom, shows from how many metres you are heard: 0 standing still, 2
   crouched, 6 walking, 14 running, 30 throwing a breaker; half of that through walls. Boxed in, it is far enough to wake
   the ghost. It never says whether the ghost did hear you.
-- **If it takes hold of you, hammer the space bar, or tap fast**: 14 times in four seconds the first time, 22 the second. The
+- **If it takes hold of you, hammer the space bar, or tap fast**: 16 times in four seconds the first time, 26 the second. The
   two marks beside the bar are the times you can still break free this round. Then it stands stunned for four seconds.
   The third time, or if you are too slow, you are caught.
 - If it catches you, you are out, and watch the others until the round ends.

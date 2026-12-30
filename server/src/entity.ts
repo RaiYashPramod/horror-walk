@@ -19,7 +19,7 @@ const ENTITY_WAKE_TICK = 1800
 const ENTITY_WANDER = f(1.6)
 const ENTITY_INVESTIGATE = f(2.4)
 const ENTITY_SEARCH = f(2.4)
-export const ENTITY_CHARGE = 5
+export const ENTITY_CHARGE = f(4.6)
 export const ENTITY_WINDED = 2
 export const ENTITY_CHARGE_TICKS = 120
 /** How long it is out of breath, by the round's speed stage. */

@@ -5,7 +5,7 @@ import { f } from './num.ts'
 /** Ticks a held player has. */
 export const STRUGGLE_TICKS = 120
 /** Presses it takes to get free, by which grab of the round it is. After these there is no struggle. */
-export const STRUGGLE_PRESSES = [14, 22] as const
+export const STRUGGLE_PRESSES = [16, 26] as const
 /** At most so many presses count in any second (30 ticks). */
 export const STRUGGLE_RATE = 12
 const STRUGGLE_RATE_TICKS = 30

@@ -17,7 +17,7 @@ test.each([
     most_grabs: 0, freed: 0, outcomes: ['Escaped', 'InLobby', 'Inside'],
   },
   {
-    name: 'solo-caught', ticks: 1372, messages: 668, bytes: 33704, most_thrown: 1, most_light_stage: 0,
+    name: 'solo-caught', ticks: 1455, messages: 710, bytes: 35468, most_thrown: 1, most_light_stage: 0,
     most_grabs: 3, freed: 2, outcomes: ['Caught', 'InLobby', 'Inside'],
   },
   {
@@ -25,8 +25,8 @@ test.each([
     most_grabs: 0, freed: 0, outcomes: ['Caught', 'InLobby', 'Inside'],
   },
   {
-    name: 'four-lights-fail', ticks: 2240, messages: 4566, bytes: 381932, most_thrown: 3, most_light_stage: 1,
-    most_grabs: 3, freed: 2, outcomes: ['Caught', 'Escaped', 'InLobby', 'Inside'],
+    name: 'four-lights-fail', ticks: 2139, messages: 4362, bytes: 373740, most_thrown: 3, most_light_stage: 1,
+    most_grabs: 3, freed: 3, outcomes: ['Caught', 'Escaped', 'InLobby', 'Inside'],
   },
 ])('recorded: $name goes as it was recorded', ({ name, outcomes, ...counts }) => {
   const { phases, outcomes: had, ...rest } = replay(recording(name))

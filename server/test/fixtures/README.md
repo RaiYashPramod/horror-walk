@@ -20,7 +20,7 @@ played by the same rules.
 | `solo-escaped` | 1 | One player throws two breakers and gets out. |
 | `solo-caught` | 40 | One player, with lost and doubled inputs, reconnects and old views, is grabbed three times, tears loose twice and is caught. |
 | `solo-out-of-time` | 1 | The same from tick 14000 of the round, whose time is up at 14400. |
-| `four-lights-fail` | 146 | Four players from tick 7000 of the round; the lights fail at 7200. Two struggles are won; some get out and some do not. |
+| `four-lights-fail` | 148 | Four players from tick 7000 of the round; the lights fail at 7200. Three struggles are won; some get out and some do not. |
 
 ## Layout
 

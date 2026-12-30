@@ -157,14 +157,14 @@ function heldTick(h) {
     return flood();
   }
   if (!verdicts.has('t')) {
-    // One input with the button down, sent 100 times; then 10 more in which it stays down.
-    if (n < 5) return cheater.send(idle());
-    if (n === 5) h.marks = { before: counted(h), bytes: idle(BTN_STRUGGLE) };
-    if (n < 25) { for (let i = 0; i < 5; i++) cheater.send(h.marks.bytes); return; }
-    if (n < 35) return cheater.send(idle(BTN_STRUGGLE));
-    if (n < 40) return cheater.send(idle());
+    // One input with the button down, sent 50 times; then 6 more in which it stays down.
+    if (n < 2) return cheater.send(idle());
+    if (n === 2) h.marks = { before: counted(h), bytes: idle(BTN_STRUGGLE) };
+    if (n < 12) { for (let i = 0; i < 5; i++) cheater.send(h.marks.bytes); return; }
+    if (n < 18) return cheater.send(idle(BTN_STRUGGLE));
+    if (n < 22) return cheater.send(idle());
     const more = counted(h) - h.marks.before;
-    verdict('t', more <= 1, `one press sent 100 times over, and then kept down: counted ${more} times (want at most 1)`);
+    verdict('t', more <= 1, `one press sent 50 times over, and then kept down: counted ${more} times (want at most 1)`);
     h.marks = {};
   }
   if (!verdicts.has('u')) {

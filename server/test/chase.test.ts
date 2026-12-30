@@ -108,11 +108,18 @@ test('chase: with a lead of 8 m, round a corner and into cover, a sprinting play
 test('chase: on a straight open floor with nothing left to run on, they do not', () => {
   const m = world_test_map(8, 160, [])
   const ghost = world_test_mid(4, 4)
-  const p = { ...fresh(ghost.x, ghost.z + LEAD), stamina: 0, winded: true }
-  const { grabbed } = chase(m, p, [world_test_mid(4, 156)], ghost)
-  expect(grabbed).not.toBeNull()
-  expect(grabbed!).toBeLessThan(ENTITY_CHARGE_TICKS)
+  const run = (lead: number, stamina: number): Run =>
+    chase(m, { ...fresh(ghost.x, ghost.z + lead), stamina, winded: stamina === 0 }, [world_test_mid(4, 156)], ghost)
+  // Two seconds of walking give back enough breath to run a little: with this lead that just outlasts the first charge,
+  // and no more than that.
+  const tired = run(LEAD, 0)
+  expect(tired.grabbed).not.toBeNull()
+  // Any nearer, not even that.
+  for (const lead of [3, 4, 5, 6]) {
+    const { grabbed } = run(lead, 0)
+    expect(grabbed).not.toBeNull()
+    expect(grabbed!).toBeLessThanOrEqual(ENTITY_CHARGE_TICKS)
+  }
   // Rested, they outrun that charge even there.
-  const rested = chase(m, fresh(p.pos.x, p.pos.z), [world_test_mid(4, 156)], ghost)
-  expect(rested.outlasted).toBe(true)
+  expect(run(LEAD, 1).outlasted).toBe(true)
 })

@@ -45,7 +45,7 @@ With `--lan`, anyone on any network this machine is on can join.
 3. After the last one the exit opens, far away on the outer wall. Walk through it within eight minutes.
 4. Your torch and your running give you away. Walk, crouch, put the torch out, and hide inside hanging strips and cloths.
    The meter above the bar at the bottom shows from how far you are heard; boxed in, it is loud enough to wake the ghost.
-5. When it sees you it charges, faster than you can run, but only for four seconds. Then it is out of breath: that is when
+5. When it sees you it charges, a little faster than you can run, but only for four seconds. Then it is out of breath: that is when
    to get out of its sight.
 6. If it takes hold of you, hammer the space bar, or tap fast, to break free. That works twice a round, and the second time
    takes more. The third time you are caught.
