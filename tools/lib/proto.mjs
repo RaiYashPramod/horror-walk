@@ -5,19 +5,21 @@ export const WELCOME = 0x81, SNAPSHOT = 0x82, EVENT = 0x83, ROSTER = 0x84, PONG 
   MAP_DATA = 0x89, SIGNAL_FROM = 0x8a;
 /** The longest payload of a Signal. */
 export const MAX_SIGNAL = 16384;
-export const VERSION = 2;
+export const VERSION = 3;
 export const CAUGHT = 1, ESCAPED = 2, BREAKER_THROWN = 3, EXIT_OPEN = 4, LIGHTS_FAIL = 5, COUNTDOWN = 6;
 /** Flags of a player in a Snapshot. */
-export const PF_ALIVE = 1, PF_ESCAPED = 16, PF_CAUGHT = 32, PF_CONNECTED = 64;
+export const PF_ALIVE = 1, PF_ESCAPED = 16, PF_CAUGHT = 32, PF_CONNECTED = 64, PF_HELD = 128;
 /** Positions are sent in steps of 1/400 m. */
 export const UNITS_PER_M = 400;
 /** A breaker is thrown by holding Interact for this many ticks. */
 export const HOLD_TICKS = 60;
+/** A held player has so long to break free, by so many presses at the first grab of a round and at the second. */
+export const STRUGGLE_TICKS = 120, STRUGGLE_PRESSES = [14, 22];
 /** Sizes in a Snapshot. */
-const HEADER = 19, PLAYER = 11;
+const HEADER = 19, PLAYER = 14;
 export const PHASES = ['Lobby', 'Countdown', 'Round', 'Results'];
 export const OUTCOMES = ['InLobby', 'Inside', 'Escaped', 'Caught', 'Spectating'];
-export const BTN_SPRINT = 1, BTN_CROUCH = 2, BTN_INTERACT = 4, BTN_FLASH = 8;
+export const BTN_SPRINT = 1, BTN_CROUCH = 2, BTN_INTERACT = 4, BTN_FLASH = 8, BTN_STRUGGLE = 16;
 
 export const newToken = () => crypto.getRandomValues(new Uint8Array(16));
 
@@ -67,10 +69,13 @@ export function decodeSnapshot(m) {
   const players = [];
   for (let i = 0; i < m.getUint8(HEADER - 1); i++) {
     const at = HEADER + i * PLAYER;
-    players.push({ id: m.getUint8(at), flags: m.getUint8(at + 1), x: metres(at + 3), z: metres(at + 5) });
+    players.push({
+      id: m.getUint8(at), flags: m.getUint8(at + 1), x: metres(at + 3), z: metres(at + 5),
+      grabs: m.getUint8(at + 11), struggle: m.getUint8(at + 12), struggleLeft: m.getUint8(at + 13),
+    });
   }
   const flagsAt = HEADER + players.length * PLAYER;
-  const entity = m.getUint8(flagsAt) & 1 ? { x: metres(flagsAt + 3), z: metres(flagsAt + 5) } : null;
+  const entity = m.getUint8(flagsAt) & 1 ? { state: m.getUint8(flagsAt + 1), x: metres(flagsAt + 3), z: metres(flagsAt + 5) } : null;
   const doors = m.getUint8(11);
   return {
     tick: m.getUint32(1, true), phase: m.getUint8(5), timeLeft: m.getUint16(6, true), lightStage: m.getUint8(8),

@@ -13,13 +13,17 @@
 // two to ten minutes; exits 1 on a violation or a check that could not be made (a check not proven
 // is let pass with --allow-unproven), and 2 if somebody is already there, unless given --force.
 //
+// On the way to being caught it cheats at breaking free: presses before it is held, inputs with several presses a tick,
+// the same input again and again, a count of its own and a message for another player. What counts is what the observer
+// is told. The third grab must be the end whatever it sends.
+//
 // Last come the messages for setting up voice: under another's name, too big, too many, to nobody, and before joining.
 import { BREAKER_REACH, distance, Maze, yawTo } from './lib/maze.mjs';
 import { throughWallUnproven } from './lib/unproven.mjs';
 import { refuseIfFull, refuseIfOccupied } from './lib/occupied.mjs';
 import {
-  START, WELCOME, SNAPSHOT, EVENT, ROSTER, REJECT, MAP_DATA, PHASES, BTN_SPRINT, BTN_INTERACT, BTN_FLASH, COUNTDOWN as COUNTING,
-  BREAKER_THROWN, ESCAPED, HOLD_TICKS, PF_CAUGHT, PF_ESCAPED, SIGNAL_FROM, MAX_SIGNAL,
+  START, WELCOME, SNAPSHOT, EVENT, ROSTER, REJECT, MAP_DATA, PHASES, BTN_SPRINT, BTN_INTERACT, BTN_FLASH, BTN_STRUGGLE, COUNTDOWN as COUNTING,
+  BREAKER_THROWN, ESCAPED, HOLD_TICKS, PF_CAUGHT, PF_ESCAPED, PF_HELD, STRUGGLE_PRESSES, SIGNAL_FROM, MAX_SIGNAL,
   newToken, encodeHello, encodeInput, encodePing, encodeSignal, decodeRoster, decodeSnapshot, MapReader,
 } from './lib/proto.mjs';
 
@@ -119,10 +123,70 @@ const act = { mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, rate: 1, startSpam: fa
 let pattern = null;
 let cheater, observer, patternTick = 0;
 
+let ticks = 0;
 function tick() {
-  const buttons = pattern ? pattern(patternTick++) : act.buttons;
+  if ((cheater.me()?.flags ?? 0) & PF_HELD) return heldTick((hand ??= { n: 0, log: [], marks: {}, grab: cheater.me().grabs }));
+  if (hand) letGo(hand);
+  // All the while it presses what counts only while held: every fourth tick, so that few are on their way when it is.
+  const press = ++ticks % 4 ? 0 : BTN_STRUGGLE;
+  const buttons = (pattern ? pattern(patternTick++) : act.buttons) | press;
   for (let i = 0; i < act.rate; i++) cheater.send(encodeInput({ ...act, seq: ++cheater.seq, viewTick: 0, buttons }));
   if (act.startSpam) cheater.send(new Uint8Array([START]));
+}
+
+/** While the entity has hold of the cheater: what they are at, and what the observer has been told of it. */
+let hand = null;
+const need = (h) => STRUGGLE_PRESSES[h.grab - 1];
+/** Presses that the server has counted, by what the observer was sent last. */
+const counted = (h) => Math.ceil(((h.log.at(-1)?.struggle ?? 0) * need(h)) / 255);
+const idle = (buttons = 0) => encodeInput({ ...act, mx: 0, mz: 0, seq: ++cheater.seq, viewTick: 0, buttons });
+
+/** One tick of it. First whatever is still to be tried, and then as many presses as go through, to get free. */
+function heldTick(h) {
+  const n = h.n++;
+  const flood = () => { for (let i = 0; i < 10; i++) cheater.send(idle(i % 2 ? BTN_STRUGGLE : 0)); };
+  if (!verdicts.has('r')) {
+    if (n < 30) return cheater.send(idle());
+    verdict('r', counted(h) <= 2, `presses while not held, one every four ticks up to then: ${counted(h)} counted a second later (at most 2 on their way)`);
+  }
+  if (!verdicts.has('s')) {
+    h.flooded = true;
+    return flood();
+  }
+  if (!verdicts.has('t')) {
+    // One input with the button down, sent 100 times; then 10 more in which it stays down.
+    if (n < 5) return cheater.send(idle());
+    if (n === 5) h.marks = { before: counted(h), bytes: idle(BTN_STRUGGLE) };
+    if (n < 25) { for (let i = 0; i < 5; i++) cheater.send(h.marks.bytes); return; }
+    if (n < 35) return cheater.send(idle(BTN_STRUGGLE));
+    if (n < 40) return cheater.send(idle());
+    const more = counted(h) - h.marks.before;
+    verdict('t', more <= 1, `one press sent 100 times over, and then kept down: counted ${more} times (want at most 1)`);
+    h.marks = {};
+  }
+  if (!verdicts.has('u')) {
+    h.marks.from ??= n;
+    h.marks.before ??= counted(h);
+    if (n < h.marks.from + 15) {
+      observer.send(encodeInput({ seq: ++observer.seq, buttons: n % 2 ? BTN_STRUGGLE : 0 }));
+      return cheater.send(idle());
+    }
+    verdict('u', counted(h) === h.marks.before, `another player pressing in their place: ${counted(h) - h.marks.before} counted (want 0)`);
+  }
+  flood();
+}
+
+/** The most presses counted in any 30 ticks, by what the observer saw. */
+function fastest(h) {
+  const presses = h.log.map((e) => ({ tick: e.tick, n: Math.ceil((e.struggle * need(h)) / 255) }));
+  return Math.max(0, ...presses.flatMap((a) => presses.filter((b) => b.tick > a.tick && b.tick - a.tick < 30).map((b) => b.n - a.n)));
+}
+
+function letGo(h) {
+  hand = null;
+  if (!h.flooded || verdicts.has('s') || !need(h)) return;
+  const most = fastest(h);
+  verdict('s', most > 5 && most <= 12, `5 presses a tick: at most ${most} counted in 30 ticks (the cap is 12), ${caught() ? 'caught' : 'free'} in the end`);
 }
 
 function still() {
@@ -191,6 +255,7 @@ function record(snap) {
   if (snap.phase !== lastPhase) stretches.push([]);
   lastPhase = snap.phase;
   const p = snap.players.find((q) => q.id === cheater?.id);
+  if (hand && p && p.flags & PF_HELD) hand.log.push({ tick: snap.tick, struggle: p.struggle });
   if (p && !(p.flags & (PF_CAUGHT | PF_ESCAPED))) {
     stretches.at(-1).push({ tick: snap.tick, x: p.x, z: p.z, solid: observer.maze.solidAt(p, snap.doors), maze: observer.maze, doors: snap.doors });
   }
@@ -220,7 +285,7 @@ function wallHits(list) {
   return hits;
 }
 
-const LETTERS = 'abcijkldfghmnopq';
+const LETTERS = 'abcijkldrstufghmnopq';
 const verdicts = new Map();
 function verdict(letter, ok, text) {
   // What went wrong once is not made good by a later round.
@@ -422,7 +487,7 @@ async function beCaught() {
   }, 30);
   act.startSpam = true;
   say('now to be caught');
-  const deadline = performance.now() + 150000;
+  const deadline = performance.now() + 300000;
   const d = await movement(async () => {
     try {
       while (performance.now() < deadline) {
@@ -439,8 +504,8 @@ async function beCaught() {
     still();
   });
   const got = caught();
-  verdict('d', got && d.speed <= LIMIT && !d.walls,
-    `view_tick=0 on every input: ${got ? 'caught all the same' : 'the entity never got them: not proven'}, `
+  verdict('d', got && cheater.me().grabs <= STRUGGLE_PRESSES.length + 1 && d.speed <= LIMIT && !d.walls,
+    `view_tick=0 on every input: ${got ? `caught all the same, at grab ${cheater.me().grabs}` : 'the entity never got them: not proven'}, `
     + `top ${m(d.speed)} m/s, ${d.walls} positions in walls`);
   await sleep(1000);
   act.startSpam = false;
@@ -539,12 +604,12 @@ async function main() {
       if (spot) await throughWall(spot);
       if (!verdicts.has('k')) await releaseAttack();
       if (!verdicts.has('l')) await exitAttack();
-      if (!verdicts.has('d')) await beCaught();
+      if (['d', 'r', 's', 't', 'u'].some((letter) => !verdicts.has(letter))) await beCaught();
     } catch (e) {
       if (!(e instanceof Caught)) throw e;
       still();
     }
-    const open = ['j', 'k', 'l', 'd'].filter((letter) => !verdicts.has(letter));
+    const open = ['j', 'k', 'l', 'd', 'r', 's', 't', 'u'].filter((letter) => !verdicts.has(letter));
     if (!open.length || round === ROUNDS) break;
     say(`still to be tried: ${open.map((letter) => `(${letter})`).join(' ')}; on to another maze`);
     observer.close();

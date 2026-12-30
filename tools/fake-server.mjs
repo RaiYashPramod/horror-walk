@@ -2,12 +2,15 @@
 // Needs Node 23.5 or a later 23.x: it loads the client's TypeScript with `registerHooks` and the experimental
 // `stripTypeScriptTypes`, whose transform mode other major versions may lack. Tried on 23.10.
 //   node tools/fake-server.mjs [--catch] [--escape] [--after=60] [--round=480] [--port=8787] [--maze=11] [--needed=3]
-//                              [--parts=1] [--badmaps=0] [--onlook[=lamp|dark|power|cover]]
+//                              [--parts=1] [--badmaps=0] [--onlook[=lamp|dark|power|cover]] [--struggle[=mate]]
 // --catch / --escape end the round for everyone who joined, `after` seconds in. Without either, nobody is ever caught.
 // --onlook[=lamp|dark|power|cover] stages one catch a round to be watched: 3 s after two have joined the round starts, the first
 // to join is put next to it, the second up to 8 m off in plain sight, and `after` seconds into the round it takes the
 // first. That is under a corridor's working tube, in an unlit corridor, in a breaker room that has its power, or hiding behind
 // what hangs on a wall.
+// --struggle has it charge at whoever joined first, `after` seconds into the round, and take hold of them: 14 presses in 4 s
+// to break free, 22 the second time, and the third is the end. Once free they have it stunned, then out of breath, and
+// then it charges again. With =mate it is the bot that is taken, breaks free twice and is caught.
 // It starts in the sample maze `maze` and goes on to the next one after every round. `needed` breakers open the exit.
 // --parts cuts every map into that many messages, and the first `badmaps` maps sent are corrupt.
 // One bot is always there; it only walks about. Not a reference for the rules: shared/protocol.md and server/ are.
@@ -16,7 +19,7 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { registerHooks, stripTypeScriptTypes } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { BREAKER_THROWN, CAUGHT, COUNTDOWN as COUNTING, encodeMap, ESCAPED, EXIT_OPEN, HOLD_TICKS, LIGHTS_FAIL, UNITS_PER_M, VERSION } from './lib/proto.mjs'
+import { BREAKER_THROWN, CAUGHT, COUNTDOWN as COUNTING, encodeMap, ESCAPED, EXIT_OPEN, HOLD_TICKS, LIGHTS_FAIL, STRUGGLE_PRESSES, STRUGGLE_TICKS, UNITS_PER_M, VERSION } from './lib/proto.mjs'
 
 // The client's own map and movement code, so that its prediction holds here. Node cannot load it as it is: imports
 // have no file extension, and some of its syntax needs translating.
@@ -100,7 +103,7 @@ const sendMap = (conn) => {
 const welcome = (p) => bytes(u8(0x81), u8(VERSION), u8(p.id), u32(tick), u8(30), u8(15), u8(phase), u32(map.seed), u32(SEED))
 
 function flags(p) {
-  const on = [p.outcome === 'inside', p.st.crouched, p.st.sprinting, p.st.flashlight, p.outcome === 'escaped', p.outcome === 'caught', p.bot || p.conn]
+  const on = [p.outcome === 'inside', p.st.crouched, p.st.sprinting, p.st.flashlight, p.outcome === 'escaped', p.outcome === 'caught', p.bot || p.conn, p.held]
   return on.reduce((bits, set, i) => bits | (set ? 1 << i : 0), 0)
 }
 
@@ -111,9 +114,10 @@ function snapshot(to) {
   return bytes(
     u8(0x82), u32(tick), u8(phase), u16(left), u8(lightStage()), u8(thrown), u8(NEEDED), u8((open.gate ? 1 : 0) | (open.exit ? 2 : 0)), u8(to.hold),
     u32(to.lastSeq), u8(Math.round(to.st.stamina * 255)), u8(players.length),
-    ...players.flatMap((p) => [u8(p.id), u8(flags(p)), u8(0), u16(pos(p.st.pos.x)), u16(pos(p.st.pos.z)), u16(p.st.yaw), u16(p.st.pitch)]),
+    ...players.flatMap((p) => [u8(p.id), u8(flags(p)), u8(0), u16(pos(p.st.pos.x)), u16(pos(p.st.pos.z)), u16(p.st.yaw), u16(p.st.pitch),
+      u8(p.grabs ?? 0), u8(p.held ? Math.min(Math.floor((255 * p.held.presses) / p.held.need), 255) : 0), u8(p.held?.left ?? 0)]),
     u8((near ? 1 : 0) | (entity?.feeding > 0 ? 2 : 0)),
-    ...(near ? [u8(entity.feeding > 0 ? 5 : entity.prey ? 3 : 1), u8(0), u16(pos(entity.pos.x)), u16(pos(entity.pos.z)), u16(entity.yaw)] : []),
+    ...(near ? [u8(entity.feeding > 0 ? 5 : entity.state ?? (entity.prey ? 3 : 1)), u8(0), u16(pos(entity.pos.x)), u16(pos(entity.pos.z)), u16(entity.yaw)] : []),
   )
 }
 
@@ -177,17 +181,28 @@ function movePlayer(p) {
   for (let n = p.queue.length > 4 ? 2 : 1; n > 0; n--) {
     const inp = p.bot ? botInput(p) : p.queue.shift()
     if (!inp) break
-    p.st = moveStep(p.st, inp, map, doors())
+    press(p, (inp.buttons & 16) !== 0)
+    p.st = moveStep(p.st, p.held ? { ...inp, mx: 0, mz: 0, buttons: inp.buttons & 8 } : inp, map, doors())
     p.lastSeq = inp.seq
     newest = inp
   }
   // Late inputs pause a hold, for six ticks.
   p.silent = newest ? 0 : (p.silent ?? 0) + 1
-  if (newest) hold(p, (newest.buttons & 4) !== 0)
+  if (newest) hold(p, !p.held && (newest.buttons & 4) !== 0)
   else if (p.silent > 6) p.hold = 0
   if (!newest) return
   const { c, r } = map.cellOf(p.st.pos)
   if (phase === PLAY && map.isExit(c, r)) put(p, 'escaped')
+}
+
+/** Counts the button going down, twelve times a second at most. */
+function press(p, down) {
+  const { held } = p
+  if (held && down && !p.down) {
+    held.recent = held.recent.filter((t) => tick - t < 30)
+    if (held.recent.length < 12) held.recent.push(tick), held.presses++
+  }
+  p.down = down
 }
 
 /** Counts the ticks that `p` has held on to a breaker in reach, and throws it at the 60th. */
@@ -207,6 +222,7 @@ function hold(p, pressed) {
 }
 
 function botInput(p) {
+  if (p.held) return { ...idle, yaw: yawTo(p.st.pos, entity.pos), buttons: tick % 4 === 0 ? 16 : 0 }
   if (phase !== PLAY) return { ...idle, yaw: (16384 + Math.round(9000 * Math.sin(tick / 60))) & 0xffff, buttons: tick % 300 < 60 ? 2 : 8 }
   const goal = step(p, p.st.pos, follow(p, patrol))
   const rest = tick % 450 < 90
@@ -222,6 +238,7 @@ function moveEntity() {
   const e = entity
   if (e.feeding > 0) return void e.feeding--
   if (args.has('onlook')) return stageOnlook(e)
+  if (args.has('struggle')) return stageStruggle(e)
   const people = players.filter((p) => !p.bot && p.outcome === 'inside').sort((a, b) => dist(a.st.pos, e.pos) - dist(b.st.pos, e.pos))
   const forced = FORCED === 'caught' && phaseTicks >= AFTER
   e.prey = forced || phaseTicks % 900 > 450 ? people[0] : undefined
@@ -248,6 +265,62 @@ function moveEntity() {
   const go = Math.min((e.prey ? 4 : 1.6) / 30 / Math.max(d, 0.001), 1)
   e.yaw = yawTo(e.pos, next)
   e.pos = { x: e.pos.x + (next.x - e.pos.x) * go, z: e.pos.z + (next.z - e.pos.z) * go }
+}
+
+/** Charges, takes hold, lets go, stands stunned, comes after them out of breath, and charges again. */
+function stageStruggle(e) {
+  const p = players.find((q) => (args.get('struggle') === 'mate') === Boolean(q.bot))
+  if (phaseTicks < AFTER || p?.outcome !== 'inside') return void (e.state = 1)
+  e.since ??= phaseTicks
+  const go = (state) => Object.assign(e, { state, since: phaseTicks })
+  const { held } = p
+  if (e.state === 7) {
+    held.left--
+    if (held.presses >= held.need) {
+      p.held = null
+      p.st = { ...p.st, stamina: Math.max(p.st.stamina, 0.5), winded: false }
+      console.log(`${p.name} broke free`)
+      return void go(8)
+    }
+    if (held.left > 0) return
+    p.held = null
+    put(p, 'caught')
+    e.state = undefined
+    e.feeding = 120
+    return
+  }
+  const age = phaseTicks - e.since
+  if (e.state === 8) return void (age >= 120 && go(6))
+  if (e.state === 6 ? age >= 150 : e.state !== 3) {
+    // The first time it comes from some way off, in sight if there is such a place.
+    if (e.state !== 6) {
+      const near = map.lights.filter((s) => dist(s, p.st.pos) > 6 && dist(s, p.st.pos) < 14 && toward(s, p.st.pos))
+      const from = near.find((s) => map.lineClear(s, p.st.pos, doors())) ?? near[0]
+      if (from) e.pos = { ...from }
+    }
+    go(3)
+  }
+  if (dist(e.pos, p.st.pos) < 0.95) {
+    e.yaw = yawTo(e.pos, p.st.pos)
+    p.grabs = (p.grabs ?? 0) + 1
+    const need = STRUGGLE_PRESSES[p.grabs - 1]
+    console.log(`${p.name} is held, grab ${p.grabs}`)
+    if (!need) {
+      put(p, 'caught')
+      e.state = undefined
+      e.feeding = 120
+      return
+    }
+    p.held = { presses: 0, need, left: STRUGGLE_TICKS, recent: [] }
+    p.hold = 0
+    return void go(7)
+  }
+  const next = dist(e.pos, p.st.pos) < 1.2 ? p.st.pos : step(e, e.pos, p.st.pos)
+  if (!next) return
+  const d = dist(e.pos, next)
+  const way = Math.min((e.state === 3 ? 5 : 2) / 30 / Math.max(d, 0.001), 1)
+  e.yaw = yawTo(e.pos, next)
+  e.pos = { x: e.pos.x + (next.x - e.pos.x) * way, z: e.pos.z + (next.z - e.pos.z) * way }
 }
 
 /** Someone to be taken, what takes them, and someone to see it with nothing in between, all standing free. */
@@ -321,7 +394,7 @@ function enter(next) {
     for (const p of players) p.st = { ...p.st, pos: map.spawns[p.id] }
     event(u8(COUNTING), u8(5))
   } else if (next === PLAY) {
-    for (const p of players) p.outcome = 'inside'
+    for (const p of players) Object.assign(p, { outcome: 'inside', grabs: 0, held: null })
     entity = { pos: { ...map.entitySpawns[0] }, yaw: 0, feeding: 0 }
   } else {
     for (const p of players) if (p.outcome === 'inside') put(p, 'caught')

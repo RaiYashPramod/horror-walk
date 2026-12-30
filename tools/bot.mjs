@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Bot clients for a running mall-server (Node >= 22, no dependencies).
 //
-//   node tools/bot.mjs N [--latency MS] [--jitter MS] [--seconds S] [--stall MS] [--escape-within S] [--force]
+//   node tools/bot.mjs N [--latency MS] [--jitter MS] [--seconds S] [--stall MS] [--escape-within S] [--mash N] [--press P] [--force]
 //
 // N bots join and press Start whenever the game is in its lobby. In a round they wander about until
 // they see a breaker that has not been thrown, hold Interact by it, and make for the exit once that is
 // open. They send 30 inputs a second. --latency delays everything they send and receive by that much each way, give or take
 // --jitter. The server is MALL_HOST:MALL_PORT, else 127.0.0.1:8787.
+//
+// Taken hold of, the first --mash of them (all) press P times a second (8) to break free, and the others do nothing.
 //
 // --stall holds back everything the bots send for that long, once, halfway through the run, and
 // then lets it all go at once, as TCP does after losing a packet. After it, seq - ack must be back
@@ -20,8 +22,8 @@
 
 import { BREAKER_REACH, distance, Maze, passed, yawTo } from './lib/maze.mjs';
 import {
-  SNAPSHOT, WELCOME, ROSTER, PONG, RESULTS, REJECT, EVENT, MAP_DATA, START, BREAKER_THROWN, CAUGHT, ESCAPED, EXIT_OPEN, PF_ALIVE,
-  BTN_SPRINT, BTN_CROUCH, BTN_INTERACT, BTN_FLASH, PHASES, OUTCOMES,
+  SNAPSHOT, WELCOME, ROSTER, PONG, RESULTS, REJECT, EVENT, MAP_DATA, START, BREAKER_THROWN, CAUGHT, ESCAPED, EXIT_OPEN, PF_ALIVE, PF_HELD,
+  BTN_SPRINT, BTN_CROUCH, BTN_INTERACT, BTN_FLASH, BTN_STRUGGLE, PHASES, OUTCOMES,
   newToken, encodeHello, encodeInput, encodePing, decodeResults, decodeSnapshot, MapReader,
 } from './lib/proto.mjs';
 import { refuseIfFull, refuseIfOccupied } from './lib/occupied.mjs';
@@ -30,17 +32,17 @@ const RATE_WINDOW_MS = 5000;
 const STALL_MAX_GAP = 2, STALL_SETTLE_MS = 2000, STALL_HOLD_MS = 1000;
 
 function usage() {
-  console.error('usage: node tools/bot.mjs N [--latency MS] [--jitter MS] [--seconds S] [--stall MS] [--escape-within S] [--force]');
+  console.error('usage: node tools/bot.mjs N [--latency MS] [--jitter MS] [--seconds S] [--stall MS] [--escape-within S] [--mash N] [--press P] [--force]');
   process.exit(2);
 }
 
 function arguments_() {
   const [count, ...rest] = process.argv.slice(2).filter((a) => a !== '--force');
-  const opts = { count: Number(count), latency: 0, jitter: 0, seconds: 30, stall: 0, 'escape-within': 90 };
+  const opts = { count: Number(count), latency: 0, jitter: 0, seconds: 30, stall: 0, 'escape-within': 90, mash: Infinity, press: 8 };
   for (let i = 0; i < rest.length; i += 2) {
     const name = rest[i].replace(/^--/, '');
     const value = Number(rest[i + 1]);
-    if (!['latency', 'jitter', 'seconds', 'stall', 'escape-within'].includes(name) || !Number.isFinite(value) || value < 0) usage();
+    if (!['latency', 'jitter', 'seconds', 'stall', 'escape-within', 'mash', 'press'].includes(name) || !Number.isFinite(value) || value < 0) usage();
     opts[name] = value;
   }
   if (!Number.isInteger(opts.count) || opts.count < 1) usage();
@@ -57,6 +59,9 @@ const force = process.argv.includes('--force');
 const started = performance.now();
 const stamp = () => `${((performance.now() - started) / 1000).toFixed(1)}s`;
 let ending = false;
+/** When this round began, and how many seconds into each one somebody was first caught. */
+let roundAt = null;
+const firstCatches = [];
 /** When the exit of this round opened, until somebody is out. */
 let exitOpenAt = null;
 
@@ -94,7 +99,7 @@ class Bot {
       n, id: null, rejected: null, failures: [], phase: null,
       seq: 0, ack: 0, snapshots: 0, ratedFrom: null, windowFrom: null, inWindow: 0,
       minHz: Infinity, maxHz: 0, lastSnapshot: null, rtts: [], viewTick: 0, pressedStart: 0,
-      yaw: 0, mz: 0, buttons: 0, turnAt: 0, rounds: 0, throws: 0, escapes: 0, caught: 0, timeouts: 0,
+      yaw: 0, mz: 0, buttons: 0, turnAt: 0, rounds: 0, throws: 0, escapes: 0, caught: 0, timeouts: 0, grabs: 0, freed: 0, held: false,
       maps: new MapReader(), maze: null, snap: null, goal: null, route: [], stuckAt: 0, searchFrom: 0,
       written: 0, gaps: [], unjudged: false, reporter: 0, onFirst: () => {},
     });
@@ -230,7 +235,12 @@ class Bot {
       exitOpenAt = null;
       console.error(`${stamp()} player ${a} escaped with ${m.getUint16(3, true)} s left`);
     }
-    if (kind === CAUGHT) console.error(`${stamp()} player ${a} caught`);
+    if (kind === CAUGHT) {
+      const into = roundAt === null ? null : (performance.now() - roundAt) / 1000;
+      if (into !== null && this.snap?.timeLeft > 1) firstCatches.push(into);
+      roundAt = null;
+      console.error(`${stamp()} player ${a} caught${into === null ? '' : `, the first, ${into.toFixed(1)} s into the round`}`);
+    }
   }
 
   snapshot(m, now) {
@@ -238,7 +248,9 @@ class Bot {
     this.viewTick = this.snap.tick;
     const { phase } = this.snap;
     if (phase !== this.phase && this.n === this.reporter) console.error(`${stamp()} phase ${PHASES[phase]}`);
+    if (phase === 2 && this.phase !== 2 && this.n === this.reporter) roundAt = now;
     this.phase = phase;
+    this.grip();
     if (phase !== 2 && this.n === this.reporter) exitOpenAt = null;
     this.ack = Math.max(this.ack, this.snap.ack);
     this.lastSnapshot = now;
@@ -255,6 +267,23 @@ class Bot {
       this.windowFrom = now;
       this.inWindow = 0;
     }
+  }
+
+  /** Counts how often it was taken hold of and how often it broke free. */
+  grip() {
+    const flags = this.snap.players.find((p) => p.id === this.id)?.flags ?? 0;
+    const held = (flags & PF_HELD) !== 0;
+    if (held && !this.held) this.grabs += 1;
+    if (!held && this.held && flags & PF_ALIVE) this.freed += 1;
+    if (held !== this.held) console.error(`${stamp()} bot${this.n} ${held ? 'is held' : flags & PF_ALIVE ? 'broke free' : 'did not break free'}`);
+    this.held = held;
+  }
+
+  /** Presses are spread evenly over the second, the button up again by the next input. */
+  struggle() {
+    const beat = (n) => Math.floor((n * opts.press) / 30);
+    const press = this.n < opts.mash && beat(this.seq) !== beat(this.seq - 1);
+    Object.assign(this, { mz: 0, buttons: press ? BTN_STRUGGLE : 0, goal: null });
   }
 
   rate(hz) {
@@ -292,7 +321,8 @@ class Bot {
   input(now) {
     if (!this.playing()) return;
     const me = this.snap?.players.find((p) => p.id === this.id);
-    if (!this.maze || this.phase !== 2 || !me || !(me.flags & PF_ALIVE)) this.fidget(now);
+    if (this.held) this.struggle();
+    else if (!this.maze || this.phase !== 2 || !me || !(me.flags & PF_ALIVE)) this.fidget(now);
     else this.explore(now, me);
     this.send(encodeInput({ seq: ++this.seq, viewTick: this.viewTick, mz: this.mz, yaw: this.yaw, buttons: this.buttons }), this.seq);
   }
@@ -367,7 +397,7 @@ class Bot {
     const at = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? '-';
     return `bot${this.n}: player ${this.id}, ${this.seq} inputs, ack ${this.ack}, `
       + `snapshots ${hz.toFixed(2)} Hz (5 s windows ${this.minHz === Infinity ? '-' : this.minHz.toFixed(1)}-${this.maxHz.toFixed(1)}), `
-      + `rtt median ${at(0.5)} ms p99 ${at(0.99)} ms, ${this.rounds} results, ${this.throws} breakers, ${this.escapes} escapes, ${this.caught} caught, ${this.timeouts} timeouts, `
+      + `rtt median ${at(0.5)} ms p99 ${at(0.99)} ms, ${this.rounds} results, ${this.throws} breakers, ${this.escapes} escapes, ${this.grabs} grabs, ${this.freed} broken free of, ${this.caught} caught, ${this.timeouts} timeouts, `
       + this.stallSummary()
       + (this.failures.length ? `FAILED: ${this.failures.join('; ')}` : 'ok');
   }
@@ -433,7 +463,8 @@ setTimeout(() => {
     b.ws.close();
   }
   const sum = (what) => bots.reduce((n, b) => n + b[what], 0);
-  console.log(`all bots: ${sum('throws')} breakers, ${sum('escapes')} escapes, ${sum('caught')} caught, ${sum('timeouts')} timeouts, ${Math.max(...bots.map((b) => b.rounds))} rounds finished`);
+  console.log(`all bots: ${sum('throws')} breakers, ${sum('escapes')} escapes, ${sum('grabs')} grabs, ${sum('freed')} broken free of, ${sum('caught')} caught, ${sum('timeouts')} timeouts, ${Math.max(...bots.map((b) => b.rounds))} rounds finished`);
+  console.log(`first catch of a round, seconds into it: ${firstCatches.map((s) => s.toFixed(1)).join(', ') || 'none'}`);
   const failed = bots.some((b) => b.failures.length > 0);
   console.log(failed ? 'FAILED' : 'ok');
   process.exitCode = failed ? 1 : 0;
