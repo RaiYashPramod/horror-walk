@@ -36,11 +36,7 @@ if (typeof admission === 'string') {
   process.exit(1)
 }
 
-const turn = chosen_turn(env)
-if (typeof turn === 'string') {
-  console.error(`mall-server: ${turn}`)
-  process.exit(1)
-}
+const turn = chosen_turn(env, (line) => console.error(`mall-server: warning: ${line}`))
 
 const page = join(root, 'index.html')
 try {

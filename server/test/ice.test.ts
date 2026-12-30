@@ -7,30 +7,54 @@ const STUN = { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:1
 const TURN = { MALL_TURN_URLS: 'turn:a.example:80, turns:a.example:443?transport=tcp', MALL_TURN_USERNAME: 'u', MALL_TURN_CREDENTIAL: 'secret' }
 const FIXED = { urls: ['turn:a.example:80', 'turns:a.example:443?transport=tcp'], username: 'u', credential: 'secret' }
 const CF = { MALL_CF_TURN_KEY_ID: 'key1', MALL_CF_TURN_API_TOKEN: 'token1' }
+const chosen = (env: Record<string, string>): { turn: TurnConfig, warnings: string[] } => {
+  const warnings: string[] = []
+  return { turn: chosen_turn(env, (line) => warnings.push(line)), warnings }
+}
 const config = (env: Record<string, string>): TurnConfig => {
-  const turn = chosen_turn(env)
-  if (typeof turn === 'string') throw new Error(turn)
+  const { turn, warnings } = chosen(env)
+  expect(warnings).toEqual([])
   return turn
 }
 
 describe('the settings', () => {
   test('are none, a list with its login, or Cloudflare\'s key', () => {
-    expect(chosen_turn({})).toEqual({ fixed: [], cloudflare: null })
-    expect(chosen_turn({ MALL_TURN_URLS: '', MALL_CF_TURN_KEY_ID: '' })).toEqual({ fixed: [], cloudflare: null })
-    expect(chosen_turn({ ...TURN, ...CF })).toEqual({ fixed: [FIXED], cloudflare: { key_id: 'key1', api_token: 'token1' } })
+    expect(config({})).toEqual({ fixed: [], cloudflare: null })
+    expect(config({ MALL_TURN_URLS: '', MALL_CF_TURN_KEY_ID: '' })).toEqual({ fixed: [], cloudflare: null })
+    expect(config({ ...TURN, ...CF })).toEqual({ fixed: [FIXED], cloudflare: { key_id: 'key1', api_token: 'token1' } })
   })
 
-  test('are refused when half is missing or wrong, without repeating any of it', () => {
-    const bad = [
-      { ...TURN, MALL_TURN_CREDENTIAL: '' }, { ...TURN, MALL_TURN_USERNAME: '' }, { ...TURN, MALL_TURN_URLS: '' },
-      { ...TURN, MALL_TURN_URLS: 'https://secret.example' }, { ...CF, MALL_CF_TURN_KEY_ID: '' }, { ...CF, MALL_CF_TURN_API_TOKEN: '' },
-      { ...CF, MALL_CF_TURN_KEY_ID: '../secret' }, { ...CF, MALL_CF_TURN_API_TOKEN: 'secret\r\nX: y' },
-    ]
-    for (const env of bad) {
-      const turn = chosen_turn(env)
-      expect(turn).toBeTypeOf('string')
-      expect(turn).not.toMatch(/secret|token1/)
-    }
+  test('may be pasted with quotes, spaces and the provider\'s STUN server', () => {
+    const urls = ' "stun:s.example:80", "turn:a.example:80" ,\'turns:a.example:443?transport=tcp\', stuns:s.example, '
+    expect(config({ MALL_TURN_URLS: urls, MALL_TURN_USERNAME: ' "u" ', MALL_TURN_CREDENTIAL: "'secret'" }).fixed).toEqual([FIXED])
+    expect(config({ ...TURN, MALL_TURN_URLS: `"${TURN.MALL_TURN_URLS}"` }).fixed).toEqual([FIXED])
+    expect(config({ MALL_TURN_URLS: 'stun:s.example:80' }).fixed).toEqual([])
+    expect(config({ MALL_CF_TURN_KEY_ID: '"key1"', MALL_CF_TURN_API_TOKEN: ' token1\n' }).cloudflare).toEqual({ key_id: 'key1', api_token: 'token1' })
+  })
+
+  test.each([
+    { ...TURN, MALL_TURN_CREDENTIAL: '' }, { ...TURN, MALL_TURN_USERNAME: '' }, { ...TURN, MALL_TURN_URLS: '' },
+    { ...TURN, MALL_TURN_URLS: 'stun:secret.example' }, { ...TURN, MALL_TURN_URLS: 'https://secret.example' },
+    { ...CF, MALL_CF_TURN_KEY_ID: '' }, { ...CF, MALL_CF_TURN_API_TOKEN: '' }, { ...CF, MALL_CF_TURN_KEY_ID: '../secret' },
+    { ...CF, MALL_CF_TURN_API_TOKEN: 'secret\r\nX: y' },
+  ])('are left out with one warning, which repeats none of it, when half is missing or wrong (%#)', (env) => {
+    const { turn, warnings } = chosen(env)
+    expect(turn).toEqual({ fixed: [], cloudflare: null })
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).not.toMatch(/secret|token1/)
+  })
+
+  test('lose only the addresses that a browser would refuse', () => {
+    const bad = ['turn:a:99999', 'turn:a:0', 'turn:', 'turn:a:b', 'turn:u@a', 'turn:a?transport=sctp', 'turn://a', 'turn:a b']
+    const good = ['turn:a', 'TURN:a.example:3478', 'turns:[2001:db8::1]:443?transport=tcp']
+    const { turn, warnings } = chosen({ ...TURN, MALL_TURN_URLS: [...bad, ...good].join(',') })
+    expect(turn.fixed).toEqual([{ ...FIXED, urls: good }])
+    expect(warnings).toEqual([expect.stringMatching(/^MALL_TURN_URLS: 8 of 11 /)])
+  })
+
+  test('that are half missing leave the other provider alone', () => {
+    const { turn, warnings } = chosen({ ...TURN, MALL_TURN_CREDENTIAL: '', ...CF })
+    expect([turn.fixed, turn.cloudflare?.key_id, warnings.length]).toEqual([[], 'key1', 1])
   })
 })
 

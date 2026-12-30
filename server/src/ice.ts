@@ -30,26 +30,55 @@ const CF_KEEP_NS = 600_000_000_000n
 const CF_RETRY_NS = 30_000_000_000n
 const CF_TIMEOUT_MS = 4000
 
-/** What `MALL_TURN_*` and `MALL_CF_TURN_*` ask for; or what is wrong with them. */
-export function chosen_turn(env: Readonly<Record<string, string | undefined>>): TurnConfig | string {
-  const urls = (env.MALL_TURN_URLS ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '')
-  const username = env.MALL_TURN_USERNAME ?? ''
-  const credential = env.MALL_TURN_CREDENTIAL ?? ''
-  if (urls.length > 0 ? username === '' || credential === '' : username !== '' || credential !== '') {
-    return 'MALL_TURN_URLS, MALL_TURN_USERNAME and MALL_TURN_CREDENTIAL must be set together'
+/** Host or [IPv6], port, transport: what no browser refuses. One bad address would cost a player the whole list. */
+const TURN_URL = /^turns?:(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(?::(\d{1,5}))?(?:\?transport=(?:udp|tcp))?$/i
+
+function is_turn_url(url: string): boolean {
+  const found = TURN_URL.exec(url)
+  if (found === null) return false
+  const port = Number(found[1] ?? 3478)
+  return port >= 1 && port <= 65535
+}
+
+/** Without the spaces and the pair of quotes that come along when a value is pasted. */
+function pasted(text: string | undefined): string {
+  const bare = (text ?? '').trim()
+  return /^(["']).*\1$/.test(bare) && bare.length > 1 ? bare.slice(1, -1).trim() : bare
+}
+
+/**
+ * What `MALL_TURN_*` and `MALL_CF_TURN_*` ask for. Voice is an extra: whatever is wrong with them is left out, and `warn`
+ * told, without repeating any of it.
+ */
+export function chosen_turn(env: Readonly<Record<string, string | undefined>>, warn: Log): TurnConfig {
+  return { fixed: chosen_fixed(env, warn), cloudflare: chosen_cloudflare(env, warn) }
+}
+
+function chosen_fixed(env: Readonly<Record<string, string | undefined>>, warn: Log): IceServer[] {
+  // Lists of providers begin with a STUN server, of which there is one already.
+  const listed = pasted(env.MALL_TURN_URLS).split(',').map(pasted).filter((s) => s !== '' && !/^stuns?:/i.test(s))
+  const urls = listed.filter(is_turn_url)
+  const username = pasted(env.MALL_TURN_USERNAME)
+  const credential = pasted(env.MALL_TURN_CREDENTIAL)
+  if (listed.length === 0 && username === '' && credential === '') return []
+  if (listed.length === 0 || username === '' || credential === '') {
+    warn('MALL_TURN_URLS (with a turn: address), MALL_TURN_USERNAME and MALL_TURN_CREDENTIAL must be set together; voice goes on without that TURN server')
+    return []
   }
-  if (!urls.every((url) => /^turns?:[^\s@]+$/.test(url))) {
-    return 'MALL_TURN_URLS must be addresses such as turn:turn.example.com:3478, separated by commas'
+  if (urls.length < listed.length) {
+    warn(`MALL_TURN_URLS: ${listed.length - urls.length} of ${listed.length} are not addresses such as turn:turn.example.com:3478, and are left out`)
   }
-  const key_id = env.MALL_CF_TURN_KEY_ID ?? ''
-  const api_token = env.MALL_CF_TURN_API_TOKEN ?? ''
-  if ((key_id === '') !== (api_token === '')) return 'MALL_CF_TURN_KEY_ID and MALL_CF_TURN_API_TOKEN must be set together'
-  if (!/^[\w-]*$/.test(key_id)) return 'MALL_CF_TURN_KEY_ID is not a key id'
-  if (!/^[\x21-\x7e]*$/.test(api_token)) return 'MALL_CF_TURN_API_TOKEN is not a token'
-  return {
-    fixed: urls.length > 0 ? [{ urls, username, credential }] : [],
-    cloudflare: key_id === '' ? null : { key_id, api_token },
-  }
+  return urls.length > 0 ? [{ urls, username, credential }] : []
+}
+
+function chosen_cloudflare(env: Readonly<Record<string, string | undefined>>, warn: Log): TurnConfig['cloudflare'] {
+  const key_id = pasted(env.MALL_CF_TURN_KEY_ID)
+  const api_token = pasted(env.MALL_CF_TURN_API_TOKEN)
+  if (key_id === '' && api_token === '') return null
+  // Neither may be anything that does not belong in an address or a header.
+  if (/^[\w-]+$/.test(key_id) && /^[\x21-\x7e]+$/.test(api_token)) return { key_id, api_token }
+  warn('MALL_CF_TURN_KEY_ID and MALL_CF_TURN_API_TOKEN must both be set, as Cloudflare gives them; voice goes on without Cloudflare')
+  return null
 }
 
 export interface IceOptions {

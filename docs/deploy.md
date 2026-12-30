@@ -58,8 +58,8 @@ exactly what is in the address bar, such as `https://horror-walk.up.railway.app`
 | `MALL_ORIGINS` | the page's own host | origins whose pages may connect, separated by commas. Programs that send no `Origin` are always let in |
 | `MALL_MAX_PER_ADDR` | `8` | game connections that one address may have at a time |
 | `MALL_TRUST_PROXY` | off | `1`: take the client's address from `Fly-Client-IP`, else from the first entry of `X-Forwarded-For` |
-| `MALL_TURN_URLS`, `MALL_TURN_USERNAME`, `MALL_TURN_CREDENTIAL` | none | TURN servers for voice, separated by commas, and the login for them: all three or none |
-| `MALL_CF_TURN_KEY_ID`, `MALL_CF_TURN_API_TOKEN` | none | a Cloudflare TURN key: the server fetches short-lived logins with it. Both or neither |
+| `MALL_TURN_URLS`, `MALL_TURN_USERNAME`, `MALL_TURN_CREDENTIAL` | none | TURN servers for voice, separated by commas, and the login for them: all three or none. What is wrong is left out, with a warning in the log |
+| `MALL_CF_TURN_KEY_ID`, `MALL_CF_TURN_API_TOKEN` | none | a Cloudflare TURN key: the server fetches short-lived logins with it. Both or neither, likewise |
 | `MALL_STATS` | off | `1`: the cost of a tick, once a minute, in the log |
 
 ### Voice

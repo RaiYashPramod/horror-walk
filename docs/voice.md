@@ -17,6 +17,7 @@ the game server only passes on the short messages with which two browsers find e
 It starts afresh in each lobby.
 
 Voice is on unless you turn it off in the menu, which is remembered. As you come in the browser asks for the microphone.
+Where it still has to ask, the first click brings up its question and leaves you the pointer; click once more to play.
 If you refuse, or there is none, you hear the others and the sign at the bottom left says **Mic off**; to be asked again,
 turn **Voice** off and on. **V**, or the microphone button on a phone, mutes you. So does leaving the page for another
 tab. With voice off nobody is connected to you and you hear nobody.
@@ -53,7 +54,8 @@ obliging. Between two strict ones, such as mobile data and an office, the browse
 on. If two players see each other but one pair never hears each other, this is why.
 
 The variables below are described in [deploy.md](deploy.md#settings). Set them, restart the server, and check that
-`curl https://<address>/ice` lists `turn:` addresses. A wrong setting stops the server at the start with a message; if
+`curl https://<address>/ice` lists `turn:` addresses. A wrong or missing setting
+never stops the game: the log has a line that begins `mall-server: warning: MALL_`, and voice goes on without that server. If
 Cloudflare refuses, the log says `no TURN credentials from Cloudflare: status …` and voice goes on with what else there is.
 
 ### Cloudflare
@@ -80,7 +82,8 @@ buttons differ from page to page there.)
 
        MALL_TURN_URLS=turn:standard.relay.metered.ca:80,turn:standard.relay.metered.ca:80?transport=tcp,turn:standard.relay.metered.ca:443,turns:standard.relay.metered.ca:443?transport=tcp
 
-   Take the addresses from your own dashboard; these are an example.
+   Take the addresses from your own dashboard; these are an example. The `stun:` address in the list is not needed, and is
+   ignored if it is there, as are quotes round the values.
 
 Any other provider that gives a fixed login works the same way.
 
