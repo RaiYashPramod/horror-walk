@@ -1,0 +1,556 @@
+// The multiplayer game: ties the session, the scene, the controls and the screens together, once per frame.
+import { AudioScene, playCues } from '../audio/scene'
+import { Sound } from '../audio/sound'
+import { onSideTap } from '../input/sideTap'
+import type { InputSource } from '../input/source'
+import { TouchInput } from '../input/touch'
+import { PF_CROUCHED, PF_FLASHLIGHT, pitchToRad, yawToRad, type EntitySnap, type PlayerSnap } from '../net/codec'
+import { GameSocket } from '../net/socket'
+import type { View } from '../net/snapshots'
+import { Actors } from '../render/actors'
+import { CHARACTERS, KIT, loadAssets, type AssetLibrary } from '../render/assets'
+import { aimCamera, EYE_STAND, toScene } from '../render/coords'
+import type { LightStage } from '../render/lightPlan'
+import { createRenderer } from '../render/renderer'
+import { TIERS } from '../render/tiers'
+import { World } from '../render/world'
+import { nearest, type Opening, openings } from '../sim/openings'
+import { BTN_INTERACT, RADIUS, type Input, type Vec2 } from '../sim/types'
+import { setEnterPrompt } from '../ui/overlay'
+import { Screens, type Screen } from '../ui/screens'
+import { CatchScene } from './catchDriver'
+import { Cutscene, wordsShown, type CameraPose } from './cutscene'
+import { direct, exitRaised, isFinal, OPENING, retryDue, screenFor, shutterRaised } from './director'
+import { PlayerHud } from './playerHud'
+import { defaultName, forgetName, rememberedName, rememberName, serverUrl, sessionToken } from './identity'
+import { cleanName } from './names'
+import { easeEye, yawToward } from './offline'
+import { Session } from './session'
+import { canTurn, exitView, keepSpectateTarget, lobbyCentre, orbit, pickSpectateTarget } from './spectator'
+import { dread, PHASE_COUNTDOWN, PHASE_LOBBY, PHASE_ROUND } from './state'
+
+const GATE_REACH = 3
+/** How long after it was last seen it is still taken to be there, to turn to when it catches the player. */
+const CAUGHT_HOLD_MS = 2000
+/** As long, for judging who was where when somebody else is caught. */
+const GHOST_HOLD_MS = 500
+/** How fast the picture's unease follows the entity. */
+const DREAD_MS = 250
+/** Longest to keep the screen black while a new maze is made ready. */
+const COVER_MS = 2000
+/** For how long the warning has to have been up before a tap is an answer to it. */
+const WARNING_MS = 300
+const NOBODY: readonly PlayerSnap[] = []
+
+export async function startOnline(opts: {
+  canvas: HTMLCanvasElement
+  /** Called once the renderer is up. */
+  createInput: () => InputSource
+  reload?: () => void
+}): Promise<{ dispose(): void }> {
+  const { canvas, reload = () => location.reload() } = opts
+  const screens = new Screens()
+  screens.setBlack(1)
+  // The renderer starts behind the question.
+  const loading = createRenderer(canvas)
+  let name = rememberedName() ?? ''
+  if (!name) {
+    // If the renderer fails now, that has to wait for the answer; the error is still thrown below.
+    loading.catch(() => {})
+    const suggestion = defaultName()
+    rememberName((name = cleanName((await screens.askName(suggestion)).typed, suggestion)))
+  }
+  screens.show({ kind: 'connecting' })
+  const view = await loading
+  // Not waited for: the game starts without the art.
+  const assets = loadAssets(location.search)
+  // Two swaps, neither waiting on the other: the maze's as soon as there is one, the figures' between two frames.
+  const world = new World(view, assets)
+  let arrived: AssetLibrary | null = null
+  let library: AssetLibrary | null = null
+  void assets?.then((lib) => (arrived = library = lib))
+  const actors = new Actors(view.scene, TIERS[view.tier])
+  const input = opts.createInput()
+  const hud = new PlayerHud(input)
+  const touch = input instanceof TouchInput ? input : null
+  const phone = touch !== null
+  const sound = new Sound({ panning: phone || view.tier === 'low' ? 'equalpower' : 'HRTF', small: phone })
+  const heard = new AudioScene()
+
+  const socket = new GameSocket({
+    url: serverUrl(location),
+    makeWs: (url) => new WebSocket(url),
+    token: sessionToken(),
+    get name() {
+      return name
+    },
+    now: () => performance.now(),
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+  })
+  /** Whether the page was out of sight since the last frame. */
+  let unseen = document.hidden
+  const session = new Session(socket, () => {
+    const was = unseen
+    unseen = document.hidden
+    return was
+  })
+  const { state } = session
+  hud.view.doors = state.doors
+  /** Whether nobody could stand at a place in the scene, which is simulation space with z turned about. */
+  const blocked = (at: Vec2) => state.map?.circleBlocked({ x: at.x, z: -at.z }, RADIUS, state.doors) ?? true
+  const catching = new CatchScene({
+    scene: view.scene, camera: view.camera, entity: actors.entity, lights: view.lights, post: view.post,
+    setBlack: (level) => screens.setBlack(level),
+    showCover: (shown) => world.showCover(shown),
+    play: sound.oneShot,
+    blocked,
+  })
+  /** What follows being caught. Whatever ends the scene ends in this, once, with the camera still on the floor. */
+  const afterCaught = () => {
+    session.frozen = false
+    changed = true
+  }
+
+  let changed = true
+  let phase = PHASE_LOBBY
+  let controlled = false
+  /** Whether the player has been past the warning since the page was loaded. Until then nobody is caught before their eyes. */
+  let warned = false
+  /** Whether that warning is up, and since when. */
+  let prompted = false
+  let promptedAt = 0
+  /** Whether a spectator is told how to turn to somebody else. */
+  let choice = false
+  /** Whether to turn the view for the player when they next get control. */
+  let turnView = true
+  let cutscene: Cutscene | null = null
+  /** Whom a spectator is watching. */
+  let target: number | null = null
+  /** Whose eyes the camera is in, if anybody's. */
+  let eyes: number | null = null
+  let stage = OPENING
+  /** Whether the hand button is there. */
+  let offered = false
+  let interactWas = 0
+  let unease = 0
+  let last: number | null = null
+  let rehearsed = false
+  let wordsWere = false
+  let shown: Screen = { kind: 'connecting' }
+  let shownFrom = 0
+
+  /** `state.mapSeq` of the maze in the scene, 0 for none, and when it was put there. */
+  let installed = 0
+  let installedAt = 0
+  let gates: Opening[] = []
+  /** Where things are in this maze, for the ear and the camera. */
+  const places = { breakers: state.breakers, gate: { x: 0, z: 0 } as Vec2, exit: { x: 0, z: 0 } as Vec2 }
+  let atrium: Vec2 = { x: 0, z: 0 }
+  let exitPose: CameraPose | null = null
+  /** How far the exit's shutter is up; null until a snapshot has told how it stands in this maze. */
+  let exitUp: number | null = null
+
+  const cam: CameraPose = { x: 0, z: 0, height: EYE_STAND, yaw: 0, pitch: 0 }
+  /** Where it was last seen: it leaves the snapshots with the round, which may end the moment it catches someone. */
+  const seen: EntitySnap = { state: 0, floor: 0, x: 0, z: 0, yaw: 0, feeding: false }
+  let seenAt = -Infinity
+
+  const gateInReach = (at: Vec2) => {
+    for (let i = 0; i < gates.length; i++) {
+      const { centre, length, along } = gates[i]!
+      const half = (length * state.map!.cell) / 2
+      const dx = Math.max(Math.abs(at.x - centre.x) - half * along[0], 0)
+      const dz = Math.max(Math.abs(at.z - centre.z) - half * along[1], 0)
+      if (Math.hypot(dx, dz) <= GATE_REACH) return true
+    }
+    return false
+  }
+  const sample = (seq: number, viewTick: number): Input => input.sample(seq, viewTick)
+
+  session.onChange = () => {
+    changed = true
+    // No frame is drawn yet to say it.
+    if (!rehearsed && session.joined) screens.show({ kind: 'entering' })
+  }
+  session.onInput = (inp) => {
+    const pressed = inp.buttons & BTN_INTERACT
+    if (pressed && !interactWas && state.phase === PHASE_LOBBY && gateInReach(session.self!.pos)) socket.send({ t: 'start' })
+    interactWas = pressed
+  }
+  input.onActiveChange((active) => {
+    // Whoever tapped before there was anything to read has answered nothing.
+    warned ||= active && prompted && performance.now() - promptedAt >= WARNING_MS
+    changed = true
+  })
+
+  const abort = new AbortController()
+  const { signal } = abort
+  const watching = () => session.joined && !session.controlling && !cutscene && !catching.active && state.phase === PHASE_ROUND
+  sound.startWith(input, canvas, watching)
+  document.addEventListener('visibilitychange', () => (unseen ||= document.hidden), { signal })
+  const cycle = (dir: 1 | -1) => {
+    if (warned && watching()) target = pickSpectateTarget(state.players, target, dir)
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || hud.pause.isOpen) return
+    if (e.code === 'KeyQ') cycle(-1)
+    else if (e.code === 'KeyE') cycle(1)
+  }, { signal })
+  if (touch) onSideTap(() => touch.active && !hud.pause.isOpen, cycle, signal)
+
+  const retry = () => {
+    shownFrom = performance.now()
+    socket.reopen()
+  }
+  screens.onAction = retry
+  /** What the player was typing when the round began, for when they come back to it. */
+  let draft = ''
+  screens.onRename = () => {
+    hud.pause.close()
+    const old = name
+    forgetName()
+    void screens.askName(draft || old, 'Save', 'Others see it the next time you connect.').then(({ typed, sent }) => {
+      draft = sent ? '' : typed
+      rememberName((name = sent ? cleanName(typed, old) : old))
+    })
+  }
+
+  /** Moves the game into the maze that has just arrived. */
+  function enterMap(now: number): void {
+    // First, while the camera is still where the scene had it, and before anything it borrowed is moved.
+    catching.end()
+    actors.stageCatches([], now, null, false, view.lights, blocked)
+    const map = state.map!
+    installed = state.mapSeq
+    installedAt = now
+    world.install(map, state.flickerSeed)
+    void library?.retry().then((came) => {
+      if (came.includes(KIT)) world.adopt(library!)
+      if (came.includes(CHARACTERS)) arrived = library
+    })
+    hud.newMaze(map)
+    gates = openings(map, 'G')
+    const exit = openings(map, 'E')[0]
+    atrium = lobbyCentre(map)
+    places.breakers = state.breakers
+    places.gate = nearest(gates, atrium)?.centre ?? atrium
+    places.exit = exit?.centre ?? atrium
+    exitPose = exit ? exitView(map, exit, EYE_STAND) : null
+    exitUp = null
+    // Everything remembered of the old maze is about somewhere else.
+    target = eyes = null
+    seenAt = -Infinity
+    actors.entity.vanish()
+    cam.x = atrium.x
+    cam.z = atrium.z
+    cam.height = EYE_STAND
+    turnView = true
+  }
+
+  /** Black until the maze is there, looks as it should, and the server has said where in it we are. */
+  function covered(now: number): boolean {
+    if (!installed || !session.entered && socket.status === 'open') return true
+    if (state.players.length === 0 && session.entered) return true
+    return !world.ready && now - installedAt < COVER_MS
+  }
+
+  /** Nothing more will happen in this tab: `shown` says why. */
+  function end(): void {
+    view.stop()
+    letGo()
+    world.dispose()
+  }
+
+  /** Leaves the server and the player's hands alone, whatever has become of the picture. */
+  function letGo(): void {
+    // First of all, or a player nobody plays would hold up the round.
+    socket.close()
+    catching.end()
+    sound.stop()
+    input.dispose()
+    hud.off()
+    screens.dropName()
+    setEnterPrompt(false)
+  }
+
+  // ---- HUD: the pause menu.
+  const toggled = hud.pause.onToggle
+  hud.pause.onToggle = (open) => {
+    toggled(open)
+    changed = true
+  }
+  hud.pause.onLeave = () => {
+    end()
+    screens.onAction = reload
+    screens.show({ kind: 'rejected', text: 'You left the game.', action: 'Play again' })
+  }
+
+  /** Starts or ends the picture of a scene to match `stage`. */
+  function stageScene(now: number): void {
+    const { scene } = stage
+    catching.cue(scene?.kind === 'caught' ? scene.since : null, () => ({
+      eye: toScene(cam, cam.height), yaw: cam.yaw, ghost: now - seenAt < CAUGHT_HOLD_MS ? toScene(seen, 0) : null,
+    }), afterCaught)
+    const escape = scene?.kind === 'escaped' ? scene : null
+    if (escape?.since !== cutscene?.since) cutscene = escape && new Cutscene(escape.since)
+    session.frozen = catching.active || cutscene !== null
+    touch?.setStaged(catching.active)
+  }
+
+  const screen = (now: number): Screen =>
+    screenFor({
+      now, touch: touch !== null, scene: stage.scene, joined: session.joined, entered: session.entered,
+      status: socket.status, closeReason: socket.closeReason, rejectReason: session.rejectReason, badMap: state.badMap,
+      phase: state.phase, outcome: state.myOutcome(), countdown: state.countdown, results: state.results,
+      choice, names: Array.from(state.roster.values(), (r) => r.name),
+    })
+
+  function refresh(now: number): void {
+    changed = false
+    if (state.phase !== phase) {
+      if (phase === PHASE_COUNTDOWN && state.phase === PHASE_ROUND) hud.hud.roundStarted(now)
+      phase = state.phase
+      if (phase === PHASE_LOBBY) turnView = true
+      // Or the player would walk blind behind it.
+      else screens.dropName()
+    }
+    if (session.entered) world.setLightSeed(state.flickerSeed)
+    if (session.controlling && turnView) {
+      turnView = false
+      const { pos, yaw, pitch } = session.self!
+      // Whoever reloads the page mid-round carries on looking where they were.
+      if (phase === PHASE_ROUND) input.face(yaw, pitch)
+      else input.face(yawToward(pos, nearest(gates, pos)?.centre ?? atrium))
+    }
+    controlled = session.controlling
+    if (!controlled) hudOff()
+    touch?.setControlsVisible(controlled)
+    const next = screen(now)
+    if (next.kind !== shown.kind) shownFrom = now
+    shown = next
+    screens.show(shown)
+    // Watching needs no pointer lock, but nobody watches unwarned, and on a phone a tap also goes back into fullscreen.
+    // A scene leaves the prompt as it finds it.
+    const due = catching.active ? prompted : controlled || ((touch !== null || !warned) && watching())
+    const was = prompted
+    prompted = due && !input.active && !hud.pause.isOpen
+    if (prompted && !was) promptedAt = now
+    setEnterPrompt(prompted, input.enterPrompt)
+  }
+
+  function offerInteract(on: boolean): void {
+    if (on === offered) return
+    offered = on
+    touch?.setInteractVisible(on)
+  }
+
+  function hudOff(): void {
+    hud.hud.setHint(false)
+    offerInteract(false)
+  }
+
+  const find = (players: readonly PlayerSnap[], id: number | null): PlayerSnap | null => {
+    for (let i = 0; i < players.length; i++) if (players[i]!.id === id) return players[i]!
+    return null
+  }
+
+  /** Puts `cam` where this frame is seen from. Returns whose eyes that is, or null for nobody's. */
+  function place(now: number, dt: number, others: View | null): number | null {
+    if (cutscene) {
+      if (cutscene.atExit && exitPose) {
+        Object.assign(cam, exitPose)
+        return null
+      }
+      return eyes
+    }
+    // Lost connections freeze the picture on one's own eyes, wherever those were.
+    if (session.controlling || !session.joined || state.phase === PHASE_LOBBY || state.phase === PHASE_COUNTDOWN) {
+      if (!session.self || !session.controlling) return eyes
+      const at = session.predictor!.renderPos(session.alpha())
+      // Straight from the mouse or finger, not from the last step.
+      const { look } = input
+      cam.x = at.x
+      cam.z = at.z
+      cam.height = easeEye(cam.height, session.self.crouched, dt)
+      cam.yaw = look.yaw
+      cam.pitch = look.pitch
+      return state.me
+    }
+    // Waiting for the snapshot that puts one's own feet back on the ground.
+    if (state.phase === PHASE_ROUND && state.myOutcome() === 'inside') return eyes
+
+    // From where nothing comes near, until they have been warned of it.
+    target = state.phase === PHASE_ROUND && warned ? keepSpectateTarget(state.players, target) : null
+    const watched = others && find(others.players, target)
+    if (!watched) {
+      orbit(atrium, now, cam)
+      return null
+    }
+    cam.x = watched.x
+    cam.z = watched.z
+    cam.height = easeEye(Math.min(cam.height, EYE_STAND), (watched.flags & PF_CROUCHED) !== 0, dt)
+    cam.yaw = yawToRad(watched.yaw)
+    cam.pitch = pitchToRad(watched.pitch)
+    return target
+  }
+
+  function torchOn(others: View | null): boolean {
+    if (eyes === null) return false
+    if (eyes === state.me) return session.self?.flashlight ?? false
+    return (((others && find(others.players, eyes)?.flags) ?? 0) & PF_FLASHLIGHT) !== 0
+  }
+
+  function updateHud(now: number, players: readonly PlayerSnap[]): void {
+    // Until a snapshot has told how it stands, nothing is known about this round but that it is on. While a scene
+    // plays there is nothing on the screen but the scene.
+    const inRound = state.phase === PHASE_ROUND && session.entered && state.self() !== null && !cutscene && !catching.active
+    const playing = inRound && session.controlling
+    const { view: shows } = hud
+    shows.now = now
+    shows.timeLeftS = inRound ? state.timeLeftS : null
+    shows.stamina = playing ? session.self!.stamina : null
+    shows.winded = playing && session.self!.winded
+    shows.sprinting = playing && session.self!.sprinting
+    shows.me.pos = cam
+    shows.me.yaw = cam.yaw
+    for (let i = 0; i < state.breakers.length; i++) shows.breakers[i]!.thrown = state.breakers[i]!.thrown
+    shows.needed = state.needed
+    const breaker = playing ? state.breakerInReach(cam) : -1
+    hud.setHold(breaker, state.hold, state.lastThrown?.breaker)
+    hud.setMates(inRound ? players : NOBODY, state.me)
+    hud.update(playing, catching.active)
+    if (!session.controlling) return
+    const gate = state.phase === PHASE_LOBBY && gateInReach(cam)
+    offerInteract(breaker >= 0 || gate)
+    if (!touch) hud.hud.setHint(input.active && gate)
+  }
+
+  /** The doors, the breakers and the rooms that these light, all as the server last told. */
+  function showPower(now: number, dt: number): void {
+    let thrown = 0
+    for (let i = 0; i < state.breakers.length; i++) if (state.breakers[i]!.thrown) thrown |= 1 << i
+    world.setBreakers(thrown)
+    // A map brings no word of its doors; the first snapshot after it does.
+    if (state.players.length) exitUp = exitRaised(exitUp, state.doors.exit, dt)
+    world.setDoors(shutterRaised(state.doors.gate, state.phase, stage.shutterFrom, now), exitUp ?? 0)
+  }
+
+  /** Before the first real frame: one of everything in view and the torch lit, behind a black screen. */
+  function rehearse(now: number): void {
+    toScene(cam, cam.height, view.camera.position)
+    aimCamera(view.camera, 16384, 0)
+    actors.rehearse({ x: cam.x + 2.5, z: cam.z })
+    catching.rehearse(toScene({ x: cam.x + 2, z: cam.z }, 0))
+    view.lights.update(now, cam, null, 0)
+    view.lights.aimFlashlight(view.camera, true, 0)
+    view.fog.update(now, cam)
+  }
+
+  view.start((now) => {
+    if (last === null) {
+      last = now
+      rehearse(now)
+      return
+    }
+    if (!rehearsed) {
+      rehearsed = true
+      actors.entity.vanish()
+      catching.rehearsed()
+    }
+    if (arrived) {
+      actors.adopt(arrived)
+      arrived = null
+    }
+    const dt = Math.min(Math.max(now - last, 0), 100)
+    last = now
+
+    session.advance(now, sample)
+    if (state.mapSeq !== installed) enterMap(now)
+    if (input.active && !warned) input.standBack()
+    const others = session.view(now)
+    const seenNow = session.observe(now)
+    const entity = others?.entity ?? null
+    if (entity) {
+      Object.assign(seen, entity)
+      seenAt = now
+    }
+    seenNow.ghost = now - seenAt < GHOST_HOLD_MS ? seen : null
+    seenNow.watched = !session.controlling && eyes !== state.me ? eyes : null
+    seenNow.shown = catching.shown
+    seenNow.warned = warned
+    const next = direct(stage, seenNow)
+    for (let i = 0; seenNow.live && i < seenNow.events.length; i++) {
+      if (seenNow.events[i]!.kind === 'exitOpen') hud.hud.exitOpened(now)
+    }
+    playCues(stage, next, seenNow, places, sound.oneShot)
+    if (next !== stage) {
+      stage = next
+      stageScene(now)
+      changed = true
+    }
+    cutscene?.update(now)
+    // The scene has its own say in how black it is. A new maze has ended it by now.
+    if (!catching.active) screens.setBlack(covered(now) ? 1 : (cutscene?.black ?? 0))
+    if (choice !== (warned && canTurn(state.players))) {
+      choice = !choice
+      changed = true
+    }
+    const words = cutscene !== null && wordsShown(now - cutscene.since)
+    if (changed || words !== wordsWere || session.controlling !== controlled) refresh(now)
+    wordsWere = words
+    if (isFinal(shown)) {
+      // Whoever was sent off to another tab comes back by a new page: the server knows them by what this tab remembers.
+      screens.onAction = reload
+      return end()
+    }
+    if (retryDue(shown, now - shownFrom)) retry()
+    showPower(now, dt)
+
+    // While it plays, the camera, the torch and what one sees of the entity are the scene's.
+    const caught = catching.frame()
+    if (!caught) {
+      eyes = place(now, dt, others)
+      toScene(cam, cam.height, view.camera.position)
+      aimCamera(view.camera, (cam.yaw * 65536) / (2 * Math.PI), (cam.pitch * 16384) / (Math.PI / 2))
+    }
+
+    const shared = session.sharedMs(now)
+    const lightStage = Math.min(stage.failing?.stage ?? state.lightStage, 2) as LightStage
+    // Its nearness would have the lamps out half the time: while it takes somebody they hold, so that it is seen.
+    // Which of them are lit is still the server's word alone.
+    view.lights.update(shared, cam, actors.showing || caught ? null : entity, lightStage, stage.failing !== null)
+    if (!caught) view.lights.aimFlashlight(view.camera, torchOn(others), dt)
+    actors.stageCatches(stage.catches, now, entity, catching.active, view.lights, blocked)
+    view.fog.update(now, cam)
+    unease += (dread(cam, entity) - unease) * (1 - Math.exp(-dt / DREAD_MS))
+    view.post.setThreat(caught ? 1 : unease)
+
+    const players = others?.players ?? state.players
+    actors.setPlayers(players, state.phase, eyes, dt)
+    actors.setHands(view.camera, session.controlling && eyes === state.me, torchOn(others), dt)
+    if (!caught) actors.setEntity(entity, players, session.controlling ? cam : null, now, dt)
+    actors.entity.sizeEyes(view.camera.position, view.focalPx)
+    heard.setMe(cam, session.controlling && eyes === state.me ? session.self : null, dt)
+    heard.setOthers(players, state.phase, state.me, dt)
+    heard.setEntity(entity, cam, dt)
+    sound.frame(dt, cam, cam.yaw, heard.setPlace(lightStage))
+    updateHud(now, players)
+  }, letGo)
+
+  return {
+    dispose() {
+      catching.dispose()
+      world.dispose()
+      abort.abort()
+      socket.close()
+      sound.dispose()
+      input.dispose()
+      setEnterPrompt(false)
+      hud.dispose()
+      screens.dispose()
+      actors.dispose()
+      view.dispose()
+      void assets?.then((lib) => lib.dispose())
+    },
+  }
+}

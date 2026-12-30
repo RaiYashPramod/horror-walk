@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defaultName, forgetName, rememberedName, rememberName, serverUrl, sessionToken } from '../src/game/identity'
+import { cleanName, tellApart } from '../src/game/names'
+import { settings } from '../src/game/settings'
+import { modalTaken } from '../src/ui/modal'
+import { setEnterPrompt } from '../src/ui/overlay'
+import { Screens, type Screen } from '../src/ui/screens'
+
+let screens: Screens
+beforeEach(() => (screens = new Screens()))
+afterEach(() => screens.dispose())
+const visible = () => [...document.querySelectorAll('.screen')]
+
+const cases: [Screen, string][] = [
+  [{ kind: 'connecting' }, 'Connecting…'],
+  [{ kind: 'lobby', prompt: 'Press E at the shutter to enter the mall', names: ['ana', '<b>bo</b>'] }, 'ana<b>bo</b>Change namePress E at the shutter to enter the mall'],
+  [{ kind: 'countdown', seconds: 4 }, '4'],
+  [{ kind: 'escaped', secondsLeft: 12 }, 'You got out with 12 seconds left.'],
+  [{ kind: 'escaped', secondsLeft: null }, 'You got out.'],
+  [{ kind: 'roundOver' }, 'Round over — next round starting soon'],
+  [{ kind: 'spectating', text: 'Round in progress' }, 'Round in progress'],
+  [{ kind: 'entering' }, 'Entering…'],
+  [{ kind: 'reconnecting' }, 'Reconnecting…'],
+  [{ kind: 'reconnecting', text: 'Could not load the maze. Reconnecting…' }, 'Could not load the maze. Reconnecting…'],
+  [{ kind: 'rejected', text: 'Playing in another tab' }, 'Playing in another tab'],
+  [{ kind: 'rejected', text: 'Lobby is full', action: 'Try again' }, 'Lobby is fullTry again'],
+]
+
+describe('Screens', () => {
+  it('shows each one alone, with its text', () => {
+    for (const [screen, text] of cases) {
+      screens.show(screen)
+      expect(visible()).toHaveLength(1)
+      expect(visible()[0]!.textContent).toBe(text)
+      expect(visible()[0]!.classList).toContain(`screen-${screen.kind}`)
+    }
+    screens.show({ kind: 'none' })
+    expect(visible()).toHaveLength(0)
+  })
+
+  it('leaves a screen alone when told to show the same again', () => {
+    screens.show({ kind: 'roundOver' })
+    const before = visible()[0]
+    screens.show({ kind: 'roundOver' })
+    expect(visible()[0]).toBe(before)
+  })
+
+  it('lists the results', () => {
+    screens.show({
+      kind: 'results',
+      rows: [
+        { id: 0, name: 'ana', secondsLeft: 75, outcome: 2 }, { id: 1, name: '—', secondsLeft: 0, outcome: 3 }, { id: 2, name: 'cy', secondsLeft: 0, outcome: 4 },
+      ],
+      teamScore: 175,
+    })
+    const rows = [...document.querySelectorAll('tr')].map((r) => [...r.children].map((c) => c.textContent))
+    expect(rows).toEqual([['ana', 'Got out', '75 s left'], ['—', 'Caught', ''], ['cy', 'Watched', ''], ['Team', '', '175']])
+  })
+
+  it('acts on a tap or a key while there is something to try again, and not after', () => {
+    screens.onAction = vi.fn()
+    const press = (repeat = false) => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', repeat }))
+    screens.show({ kind: 'rejected', text: 'Playing in another tab' })
+    ;(visible()[0] as HTMLElement).click()
+    press()
+    expect(screens.onAction).not.toHaveBeenCalled()
+    screens.show({ kind: 'rejected', text: 'Lobby is full', action: 'Try again' })
+    press(true)
+    expect(screens.onAction).not.toHaveBeenCalled()
+    press()
+    document.querySelector<HTMLElement>('.screen button')!.click()
+    expect(screens.onAction).toHaveBeenCalledTimes(2)
+    screens.show({ kind: 'connecting' })
+    press()
+    expect(screens.onAction).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers another name in the lobby, and says when it counts', async () => {
+    screens.onRename = vi.fn()
+    screens.show({ kind: 'lobby', prompt: '', names: [] })
+    document.querySelector<HTMLElement>('.screen button')!.click()
+    expect(screens.onRename).toHaveBeenCalledOnce()
+    void screens.askName('ana', 'Save', 'Later.')
+    const form = document.querySelector('form')!
+    expect([form.querySelector('button')!.textContent, form.querySelector('p')!.textContent]).toEqual(['Save', 'Later.'])
+  })
+
+  it('takes the form away unanswered when the game needs the screen, and says what was typed', async () => {
+    const answer = screens.askName('ana', 'Save', 'Later.')
+    document.querySelector('input')!.value = 'an'
+    screens.dropName()
+    expect(await answer).toEqual({ typed: 'an', sent: false })
+    expect(document.querySelector('#name-form')).toBeNull()
+    expect(modalTaken()).toBe(false)
+    screens.dropName()
+  })
+
+  it('takes nothing but its button for an answer once the game is over in this tab', () => {
+    screens.onAction = vi.fn()
+    screens.show({ kind: 'rejected', text: 'Playing in another tab', action: 'Play here', over: true })
+    ;(visible()[0] as HTMLElement).click()
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }))
+    expect(screens.onAction).not.toHaveBeenCalled()
+    const button = document.querySelector<HTMLElement>('.screen button')!
+    expect(button.textContent).toBe('Play here')
+    button.click()
+    expect(screens.onAction).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the menu away while it asks', async () => {
+    const answer = screens.askName('ana', 'Save', 'Later.')
+    expect(modalTaken()).toBe(true)
+    document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await answer
+    expect(modalTaken()).toBe(false)
+    void screens.askName('ana')
+    screens.dispose()
+    expect(modalTaken()).toBe(false)
+  })
+
+  it('asks for a name', async () => {
+    const answer = screens.askName('Player').then(({ typed }) => typed)
+    const input = document.querySelector('input')!
+    // Nobody presses Join without having been told.
+    expect(document.querySelector('form p')!.textContent).toBe('Contains flashing lights, loud sounds and blood.')
+    const calm = document.querySelector<HTMLInputElement>('form [role="switch"]')!
+    calm.click()
+    expect([calm.checked, settings.reduceIntensity]).toEqual([true, true])
+    expect(input.value).toBe('Player')
+    input.value = 'ana'
+    document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    expect(await answer).toBe('ana')
+    expect(document.querySelector('form')).toBeNull()
+  })
+})
+
+describe('the way in', () => {
+  afterEach(() => setEnterPrompt(false))
+
+  it('keeps the switch in the lower third, where nobody taps to enter', () => {
+    setEnterPrompt(true, 'Tap to enter')
+    const prompt = document.getElementById('enter-prompt')!
+    const warning = document.getElementById('enter-warning')!
+    expect(getComputedStyle(prompt).pointerEvents).toBe('none')
+    expect(getComputedStyle(warning).position).toBe('absolute')
+    expect(parseFloat(getComputedStyle(warning).top)).toBeGreaterThanOrEqual(67)
+    expect(warning.contains(prompt.querySelector('.switch-row'))).toBe(true)
+  })
+
+  it('warns every time, and lets the player tone it down', () => {
+    settings.reduceIntensity = false
+    setEnterPrompt(true, 'Tap to enter')
+    const prompt = document.getElementById('enter-prompt')!
+    expect(prompt.textContent).toContain('Contains flashing lights, loud sounds and blood.')
+    prompt.querySelector<HTMLInputElement>('[role="switch"]')!.click()
+    expect(settings.reduceIntensity).toBe(true)
+    // Told again on any change in the game, it must not lose the switch from under the player's finger.
+    setEnterPrompt(true, 'Tap to enter')
+    expect(document.getElementById('enter-prompt')).toBe(prompt)
+    setEnterPrompt(false)
+    expect(document.getElementById('enter-prompt')).toBeNull()
+  })
+})
+
+describe('identity', () => {
+  it('cuts names to 16 bytes between characters', () => {
+    expect(cleanName('  ana ', 'x')).toBe('ana')
+    expect(cleanName('   ', 'Player-007')).toBe('Player-007')
+    expect(cleanName('abcdefghijklmnopqrst', 'x')).toBe('abcdefghijklmnop')
+    // Three bytes each.
+    expect(cleanName('राहुलराहुल', 'x')).toBe('राहुल')
+    expect(cleanName('👻👻👻👻👻', 'x')).toBe('👻👻👻👻')
+    // Sixteen characters, however few bytes.
+    expect(cleanName('a'.repeat(15) + 'é', 'x')).toBe('a'.repeat(15))
+    // What cannot be seen, or turns the text about, goes; every kind of space is one space.
+    expect(cleanName('a\0s\u202eh\u2066a\u200f\u200b', 'x')).toBe('asha')
+    expect(cleanName(' a\n\t b\u00a0\u3000c ', 'x')).toBe('a b c')
+    expect(cleanName('\u202e\0 \u200e\n', 'Player-1')).toBe('Player-1')
+    // Those that join letters are part of how some names are written.
+    expect(cleanName('क्\u200dष', 'x')).toBe('क्\u200dष')
+  })
+
+  it('tells players who type no name apart', () => {
+    expect(defaultName(() => 0.0423)).toBe('Player-042')
+    expect(defaultName(() => 0.9999)).toBe('Player-999')
+  })
+
+  it('remembers a name until told to forget it', () => {
+    rememberName('ana')
+    expect(rememberedName()).toBe('ana')
+    forgetName()
+    expect(rememberedName()).toBeNull()
+  })
+
+  it('keeps one token per tab', () => {
+    const token = sessionToken()
+    expect(token).toHaveLength(16)
+    expect(sessionToken()).toEqual(token)
+  })
+
+  it('finds the server', () => {
+    const page = { protocol: 'http:', host: '100.1.2.3:5173', search: '' }
+    expect(serverUrl(page)).toBe('ws://100.1.2.3:5173/ws')
+    expect(serverUrl({ ...page, protocol: 'https:' })).toBe('wss://100.1.2.3:5173/ws')
+  })
+
+  it('lets a link choose another server only in development or on this machine', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ask = (server: string, dev: boolean) =>
+      serverUrl({ protocol: 'https:', host: 'play.example.com', search: `?server=${encodeURIComponent(server)}` }, dev)
+    expect(ask('ws://10.0.0.1:8787/ws', true)).toBe('ws://10.0.0.1:8787/ws')
+    expect(ask('ws://127.0.0.1:9000/ws', false)).toBe('ws://127.0.0.1:9000/ws')
+    expect(ask('ws://localhost:9000/ws', false)).toBe('ws://localhost:9000/ws')
+    expect(warn).not.toHaveBeenCalled()
+    for (const bad of ['wss://evil.example/ws', 'ws://localhost@evil.example/ws', 'ws://127.0.0.1.evil.example/', 'nonsense', '']) {
+      warn.mockClear()
+      expect(ask(bad, false)).toBe('wss://play.example.com/ws')
+      expect(warn).toHaveBeenCalledOnce()
+    }
+    warn.mockRestore()
+  })
+})
+
+describe('tellApart', () => {
+  it('numbers whoever has a name that is taken, also by such a number', () => {
+    expect(tellApart(['Asha', 'Bo', 'Asha', 'Asha'])).toEqual(['Asha', 'Bo', 'Asha (2)', 'Asha (3)'])
+    expect(tellApart(['Asha', 'Asha (2)', 'Asha'])).toEqual(['Asha', 'Asha (2)', 'Asha (3)'])
+  })
+})

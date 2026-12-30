@@ -1,0 +1,273 @@
+/** What is on screen during play: the time and the objective, the others, stamina, and the ring while holding on to something. */
+import { settings } from '../game/settings'
+import { rule, STAMINA } from './layout'
+import { BLOOD, EXIT_SIGN, fade, FONT, INK, LAST_SECONDS, LINE, NIGHT, Z } from './theme'
+
+const LOW_STAMINA = 0.25
+const EXIT_WORD_MS = 3000
+const OBJECTIVE_MS = 6000
+/** How long the objective then takes to shrink into the pips. */
+const OBJECTIVE_GOES_MS = 400
+const LINES = { objective: 'Find the breakers. Power the exit.', exit: 'EXIT OPEN — find the green sign' }
+/** How long the full ring takes to go once the breaker is thrown. */
+const HOLD_DONE_MS = 400
+/** Steps in which the bar and the ring move. */
+const STEPS = 200
+const RING = 100
+
+const SHADE = fade(NIGHT, 0.6)
+
+const CSS = `
+#hud { position: fixed; inset: 0; z-index: ${Z.hud}; pointer-events: none; color: ${LINE}; font: 14px/20px ${FONT};
+  user-select: none; -webkit-user-select: none; }
+#hud [hidden] { display: none; }
+#hud > div { position: absolute; transition: opacity 150ms ease-out; }
+${rule('#hud-strip', 'strip')}
+#hud-strip { display: flex; align-items: center; gap: 8px; }
+/* Dark backing: nothing in the dark, and in a lit room what keeps thin lines apart from it. */
+#hud-strip i:not(.escaped), #hud-goal i { box-shadow: 0 0 0 1px ${SHADE}; }
+#hud-goal svg, #hud-stamina svg, #hud-hold svg, #hud-strip .escaped { filter: drop-shadow(0 0 1px ${NIGHT}) drop-shadow(0 0 2px ${NIGHT}); }
+#hud-strip i { box-sizing: border-box; width: 10px; height: 10px; border: 1px solid currentColor; border-radius: 50%; background: currentColor; }
+#hud-strip .out { background: none; opacity: 0.7; }
+#hud-strip .escaped { position: relative; border: 0; background: none; }
+#hud-strip .escaped::after { content: ''; position: absolute; left: 3px; top: -1px; width: 4px; height: 8px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+${rule('#hud-top', 'timer')}
+#hud-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; }
+#hud-time { grid-column: 2; font-variant-numeric: tabular-nums; opacity: 0.85; }
+#hud-time.last { color: ${BLOOD}; opacity: 1; }
+#hud-goal { padding-left: 12px; display: flex; align-items: center; }
+#hud-goal span { display: flex; gap: 5px; }
+#hud-goal span { align-items: center; }
+#hud-goal i { box-sizing: border-box; width: 8px; height: 8px; border: 1px solid currentColor; background: ${SHADE}; }
+#hud-goal .on { background: currentColor; }
+${rule('#hud-line', 'line')}
+#hud-line { color: ${INK}; text-align: center; white-space: nowrap; text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; }
+#hud-line.going { opacity: 0; transform: translate(40px, -24px) scale(0.2); transition: transform ${OBJECTIVE_GOES_MS}ms ease-in, opacity ${OBJECTIVE_GOES_MS}ms ease-in; }
+${rule('#hud-stamina', 'stamina')}
+#hud-stamina { display: grid; grid-template-columns: ${STAMINA.sign}px ${STAMINA.bar}px; gap: ${STAMINA.gap}px; align-items: center; }
+#hud-stamina svg { opacity: 0.7; }
+#hud-track { position: relative; height: 6px; background: ${fade(NIGHT, 0.85)}; outline: 1px solid ${fade(LINE, 0.4)};
+  box-shadow: 0 0 0 3px ${SHADE}; }
+#hud-track::before, #hud-track::after { content: ''; position: absolute; top: -4px; bottom: -4px; width: 1px; background: currentColor; opacity: 0.7; }
+#hud-track::before { left: -1px; }
+#hud-track::after { right: -1px; }
+#hud-fill { height: 100%; background: ${INK}; opacity: 0.85; transform-origin: left; transition: opacity 200ms ease-out; }
+#hud-stamina.full #hud-fill { opacity: 0.45; }
+#hud-stamina.low #hud-fill, #hud-stamina.winded #hud-fill { background: ${BLOOD}; opacity: 1; }
+#hud-stamina.winded #hud-track { color: ${BLOOD}; outline-color: ${BLOOD}; }
+#hud-stamina.winded svg { color: ${BLOOD}; opacity: 1; }
+#hud-stamina.winded { animation: hud-winded 300ms ease-out; }
+@keyframes hud-winded { 0%, 100% { opacity: 1; } 40% { opacity: 0.25; } }
+${rule('#hud-hold', 'hold')}
+#hud-hold { text-align: center; color: ${INK}; text-shadow: 0 0 2px ${NIGHT}, 0 0 4px ${NIGHT}, 0 0 8px ${NIGHT}; }
+#hud-hold.done { opacity: 0; transition: opacity ${HOLD_DONE_MS - 100}ms ease-out 100ms; }
+#hud-hold svg { display: block; margin: 0 auto 2px; transform: rotate(-90deg); }
+#hud-hint { left: calc(50% - 13px); top: 56%; width: 24px; height: 24px; line-height: 24px; text-align: center;
+  border: 1px solid currentColor; border-radius: 4px; font-size: 13px; opacity: 0.8; }
+/* Where the pause sheet would cut through them. The time is on the sheet as well. */
+@media (max-width: 940px) { #hud.paused > div:not(#hud-strip) { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #hud-stamina.winded { animation: none; } #hud > div, #hud-line.going, #hud-fill { transition: none; } #hud-hold.done { opacity: 1; transition: none; } }
+`
+
+const SIGN = EXIT_SIGN.map((line) => `<polyline points="${line.join(' ')}"/>`).join('')
+/** A bolt, solid and without a box so that it is no pip, and someone running. */
+const BREAKER = '<svg viewBox="0 0 10 14" width="10" height="14" fill="currentColor"><path d="M6.8 0L.8 8h3.4L3 14l6.2-8.4H5.6z"/></svg>'
+const RUNNER = `<svg viewBox="0 0 14 14" width="${STAMINA.sign}" height="${STAMINA.sign}" fill="none" stroke="currentColor" stroke-width="1.4"
+ stroke-linecap="round" stroke-linejoin="round"><circle cx="9.6" cy="2" r="1.1"/><path d="M3 6l2.2-1.8 2.8.4 1.6 2.2 2.4-.4M8 4.6L6 8.2l2.8 1.6-.6 3.2M6 8.2l-1.4 2.4-3.2.2"/></svg>`
+const HTML = `<style>${CSS}</style>
+<div id="hud-strip"></div>
+<div id="hud-top" hidden><span id="hud-time"></span><div id="hud-goal"><span id="hud-pips" hidden>${BREAKER}<span id="hud-row"></span></span>
+<span id="hud-exit-sign" hidden><svg viewBox="0 0 14 14" width="14" height="14"
+ fill="none" stroke="currentColor" stroke-width="1.25">${SIGN}</svg></span></div></div>
+<div id="hud-line" hidden></div>
+<div id="hud-hold" hidden><svg viewBox="0 0 44 44" width="44" height="44" fill="none" stroke="currentColor"><circle cx="22" cy="22" r="20.5" opacity="0.35"/><circle id="hud-ring" cx="22" cy="22" r="20.5" stroke-width="3" pathLength="${RING}" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg></div>
+<div id="hud-hint" hidden>E</div>
+<div id="hud-stamina" hidden>${RUNNER}<div id="hud-track"><div id="hud-fill"></div></div></div>`
+
+export type MateState = 'alive' | 'out' | 'escaped'
+
+export interface HudView {
+  now: number
+  /** Null hides the time and the objective. */
+  timeLeftS: number | null
+  /** 0..1; null hides the bar. */
+  stamina: number | null
+  /** Whether sprinting is out until some of it is back. */
+  winded: boolean
+  sprinting: boolean
+  /** How many breakers open the exit, 0 for no objective, and how many are thrown. */
+  needed: number
+  thrown: number
+  exitOpen: boolean
+  /** The other players. */
+  mates: readonly { state: MateState }[]
+  /** 0..1, how far the hold has got; null while there is nothing to hold. */
+  hold: number | null
+}
+
+export const formatTime = (s: number): string => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+
+function build(): HTMLElement {
+  const root = document.createElement('div')
+  root.id = 'hud'
+  root.innerHTML = HTML
+  return root
+}
+
+/** As many `<i>` in `parent` as asked for. */
+function count(parent: HTMLElement, n: number): void {
+  while (parent.childElementCount < n) parent.append(document.createElement('i'))
+  while (parent.childElementCount > n) parent.lastElementChild!.remove()
+}
+
+export class Hud {
+  private readonly root = build()
+  private readonly top = this.part('hud-top')
+  private readonly time = this.part('hud-time')
+  private readonly pips = this.part('hud-pips')
+  private readonly row = this.part('hud-row')
+  private readonly line = this.part('hud-line')
+  private readonly sign = this.part('hud-exit-sign')
+  private readonly strip = this.part('hud-strip')
+  private readonly stamina = this.part('hud-stamina')
+  private readonly fill = this.part('hud-fill')
+  private readonly hold = this.part('hud-hold')
+  private readonly ring = this.root.querySelector('#hud-ring')!
+  private readonly hint = this.part('hud-hint')
+  // Last values shown, so that the page is only touched when one changes.
+  private seconds: number | null = null
+  private left: number | null = null
+  /** Whether each part of the stamina bar's look is on, as bits. */
+  private look = 0
+  private needed = 0
+  private thrown = 0
+  /** How the others are, as one number. */
+  private team = 0
+  private goal: 'pips' | 'sign' | null = null
+  private said: keyof typeof LINES | 'going' | null = null
+  private startedAt = -Infinity
+  private openedAt = -Infinity
+  private doneAt = -Infinity
+  /** Steps of the ring, or 'done' while it goes. */
+  private held: number | 'done' | null = null
+
+  constructor(opts: { touch?: boolean } = {}) {
+    // On a phone the button to hold is right there.
+    this.hold.append(opts.touch ? 'Hold' : 'Hold E')
+    document.body.append(this.root)
+  }
+
+  update(v: HudView): void {
+    this.showTime(v.timeLeftS)
+    this.showGoal(v)
+    this.showLine(v)
+    this.showTeam(v.mates)
+    this.showStamina(v)
+    this.showHold(v)
+  }
+
+  /** Call when the shutter opens on a new round: it says what there is to do. */
+  roundStarted(now: number): void {
+    this.startedAt = now
+  }
+
+  /** Call when the exit opens before the player's eyes. One that is open already gets its sign without the words. */
+  exitOpened(now: number): void {
+    this.openedAt = now
+  }
+
+  /** What was held on to is done. The server never says that it got all the way. */
+  completeHold(now: number): void {
+    this.doneAt = now
+  }
+
+  /** The key for something that takes one press. */
+  setHint(visible: boolean): void {
+    if (this.hint.hidden === visible) this.hint.hidden = !visible
+  }
+
+  /** While the pause sheet is open. */
+  setPaused(paused: boolean): void {
+    this.root.classList.toggle('paused', paused)
+  }
+
+  dispose(): void {
+    this.root.remove()
+  }
+
+  private showTime(seconds: number | null): void {
+    if (seconds === this.seconds) return
+    this.seconds = seconds
+    this.top.hidden = seconds === null
+    if (seconds === null) return
+    this.time.textContent = formatTime(seconds)
+    this.time.classList.toggle('last', seconds <= LAST_SECONDS)
+  }
+
+  private showGoal({ needed, thrown, exitOpen }: HudView): void {
+    if (needed !== this.needed || thrown !== this.thrown) {
+      this.needed = needed
+      this.thrown = thrown
+      count(this.row, needed)
+      for (let i = 0; i < needed; i++) this.row.children[i]!.className = i < thrown ? 'on' : ''
+    }
+    const goal = !needed ? null : exitOpen ? 'sign' : 'pips'
+    if (goal === this.goal) return
+    this.goal = goal
+    this.pips.hidden = goal !== 'pips'
+    this.sign.hidden = goal !== 'sign'
+  }
+
+  private showLine({ now, timeLeftS, needed, exitOpen }: HudView): void {
+    const age = now - this.startedAt
+    const said = timeLeftS === null || !needed ? null
+      : exitOpen ? (now - this.openedAt < EXIT_WORD_MS ? 'exit' : null)
+      : age < OBJECTIVE_MS ? 'objective'
+      : age < OBJECTIVE_MS + OBJECTIVE_GOES_MS && !settings.reduceIntensity ? 'going' : null
+    if (said === this.said) return
+    this.said = said
+    this.line.hidden = said === null
+    this.line.classList.toggle('going', said === 'going')
+    if (said && said !== 'going') this.line.textContent = LINES[said]
+  }
+
+  private showTeam(mates: HudView['mates']): void {
+    let team = 0
+    for (let i = 0; i < mates.length; i++) team = team * 4 + (mates[i]!.state === 'alive' ? 1 : mates[i]!.state === 'out' ? 2 : 3)
+    if (team === this.team) return
+    this.team = team
+    count(this.strip, mates.length)
+    for (let i = 0; i < mates.length; i++) this.strip.children[i]!.className = mates[i]!.state
+  }
+
+  private showStamina({ stamina, winded, sprinting }: HudView): void {
+    const left = stamina === null ? null : Math.round(stamina * STEPS) / STEPS
+    if (left !== this.left) {
+      if ((left === null) !== (this.left === null)) this.stamina.hidden = left === null
+      this.left = left
+      if (left !== null) this.fill.style.transform = `scaleX(${left})`
+    }
+    if (stamina === null) return
+    const look = Number(stamina < LOW_STAMINA) + 2 * Number(winded) + 4 * Number(stamina >= 1 && !sprinting)
+    if (look === this.look) return
+    this.look = look
+    this.stamina.classList.toggle('low', (look & 1) !== 0)
+    this.stamina.classList.toggle('winded', winded)
+    this.stamina.classList.toggle('full', (look & 4) !== 0)
+  }
+
+  private showHold({ hold, timeLeftS, now }: HudView): void {
+    const done = hold === null && timeLeftS !== null && now - this.doneAt < HOLD_DONE_MS
+    const held = done ? 'done' : hold === null ? null : Math.round(hold * RING)
+    if (held === this.held) return
+    this.held = held
+    this.hold.hidden = held === null
+    this.hold.classList.toggle('done', done)
+    if (held !== null) this.ring.setAttribute('stroke-dashoffset', String(held === 'done' ? 0 : RING - held))
+  }
+
+  private part(id: string): HTMLElement {
+    return this.root.querySelector<HTMLElement>(`#${id}`)!
+  }
+}
