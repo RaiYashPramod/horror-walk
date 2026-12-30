@@ -15,7 +15,7 @@ interface Values {
   sensitivity: number
   /** Takes effect when the page is next loaded. */
   tier: Quality
-  /** A softer catch scene and no blood on the screen. */
+  /** A softer catch scene, and no blood on the screen, the walls or the floor. */
   reduceIntensity: boolean
   /** Voice, both ways. */
   mic: boolean

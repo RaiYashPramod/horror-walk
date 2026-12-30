@@ -13,20 +13,27 @@ export interface TierSettings {
   entityEyePx: number
   /** How bright the cold edge around its body is; 0 for none, where the haze already makes a silhouette of it. */
   entityRim: number
+  /** Stretches of corridor, of 4 m each, for every place with old blood on its wall. */
+  stainEvery: number
+  /** Side in texels of the picture that all of it is cut from. */
+  stainAtlas: number
 }
 
 export const TIERS: Record<Tier, TierSettings> = {
   high: {
     pixelRatioCap: 2, shadows: 'flashlight+fixtures', fog: 'volumetric', fogSteps: 24,
     motionBlur: true, maxActiveLights: 8, entityEyePx: 2.5, entityRim: 0,
+    stainEvery: 4, stainAtlas: 1024,
   },
   mid: {
     pixelRatioCap: 1.5, shadows: 'flashlight', fog: 'volumetric-half', fogSteps: 12,
     motionBlur: false, maxActiveLights: 5, entityEyePx: 2.5, entityRim: 0,
+    stainEvery: 5, stainAtlas: 1024,
   },
   low: {
     pixelRatioCap: 1, shadows: 'none', fog: 'cards', fogSteps: 0,
     motionBlur: false, maxActiveLights: 3, entityEyePx: 2.5, entityRim: 0.15,
+    stainEvery: 10, stainAtlas: 512,
   },
 }
 

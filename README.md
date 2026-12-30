@@ -8,7 +8,7 @@ It runs on desktop and phone browsers, with nothing to install for the players.
 
 > **Content warning:** horror, a loud jump scare, blood and flashing lights. Do not play if you are sensitive to
 > strobing. The **Reduce intensity** switch, on the first screen and in the menu, softens the scare, takes the blood off
-> the screen and calms the lamps.
+> the screen and the walls, and calms the lamps.
 
 ## Screenshots
 

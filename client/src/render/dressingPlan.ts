@@ -128,10 +128,10 @@ function squares(map: MallMap, wanted: (c: number, r: number) => boolean): Squar
 }
 
 /** A straight row of wall cells that all show a face to the same side. */
-interface Run { c: number; r: number; length: number; facing: number }
+export interface Run { c: number; r: number; length: number; facing: number }
 
 /** The step to the right for someone who looks at a front with this facing. */
-const rightOf = (facing: number): Step => [-FACINGS[facing]![1], FACINGS[facing]![0]]
+export const rightOf = (facing: number): Step => [-FACINGS[facing]![1], FACINGS[facing]![0]]
 
 /** `lightSeed` is that of `MallLights`, and decides which fixtures are dead. */
 export function planFixtures(map: MallMap, lib: Pieces, lightSeed: number): Placement[] {
@@ -332,7 +332,7 @@ export function planDoors(map: MallMap, lib: Pieces, kind: 'G' | 'E'): Placement
 }
 
 /** Whether a block of 2 × 2 solid cells starts here with nothing solid around it. */
-function isPillar(map: MallMap, c: number, r: number): boolean {
+export function isPillar(map: MallMap, c: number, r: number): boolean {
   for (let j = -1; j <= 2; j++) {
     for (let i = -1; i <= 2; i++) {
       const inside = i >= 0 && i < 2 && j >= 0 && j < 2
@@ -343,7 +343,7 @@ function isPillar(map: MallMap, c: number, r: number): boolean {
 }
 
 /** Every wall face that borders a walkable cell, in rows that start at the onlooker's left. */
-function wallRuns(map: MallMap, skip: (c: number, r: number) => boolean): Run[] {
+export function wallRuns(map: MallMap, skip: (c: number, r: number) => boolean): Run[] {
   const runs: Run[] = []
   FACINGS.forEach(([dc, dr], facing) => {
     const [ac, ar] = rightOf(facing)

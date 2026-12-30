@@ -8,16 +8,20 @@ import { MallShell } from './dressing'
 import type { MallLights } from './lights'
 import { WALL_HEIGHT } from './mallMesh'
 import type { Post } from './post'
+import { Stains } from './stains'
+import { TIERS, type Tier } from './tiers'
 
 /** The part of `MallRenderer` used here. */
 export interface WorldView {
   readonly scene: THREE.Scene
   readonly lights: MallLights
   readonly post: Pick<Post, 'compile'>
+  readonly tier: Tier
 }
 
 export class World {
   private shell: MallShell | null = null
+  private map: MallMap | null = null
   private lib: AssetLibrary | null = null
   private dressing = false
   /** Whether there has been a frame with this maze in it. */
@@ -27,12 +31,14 @@ export class World {
   private gateShut = true
   private exitShut = true
   private exitPowered = false
+  private readonly stains: Stains
   private thrown = 0
   /** What is left of the maze before, until the new one has all that it will have. */
   private leaving: (THREE.Object3D | null | undefined)[] = []
 
   /** `lib` is not waited for: until it comes, and if it never does, the maze is made of grey boxes. */
   constructor(private readonly view: WorldView, lib: Promise<AssetLibrary> | null = null) {
+    this.stains = new Stains({ scene: view.scene, post: view.post, settings: TIERS[view.tier] })
     void lib?.then((loaded) => this.adopt(loaded))
   }
 
@@ -68,7 +74,8 @@ export class World {
     this.sweep()
     // Freed only once the new maze is complete: three.js drops a shader with the last thing that uses it, and would have
     // to build the very same ones again.
-    this.leaving = [this.shell?.remove(), this.view.lights.setMap(map, seed, true)]
+    this.leaving = [this.shell?.remove(), this.stains.remove(), this.view.lights.setMap(map, seed, true)]
+    this.map = map
     const shell = (this.shell = new MallShell(this.view.scene, map, map.seed, seed, this.lib))
     this.gateShut = this.exitShut = true
     this.exitPowered = false
@@ -82,7 +89,10 @@ export class World {
       this.drawn = true
       this.view.lights.plan()
       if (this.lib) this.dress()
-      else this.sweep()
+      else {
+        this.sweep()
+        void this.stains.show(map)
+      }
     })
   }
 
@@ -125,9 +135,10 @@ export class World {
   dispose(): void {
     this.disposed = true
     this.sweep()
+    this.stains.dispose()
     this.leaving = [this.shell?.remove(), this.view.lights.setMap(null, 0)]
     this.sweep()
-    this.shell = null
+    this.shell = this.map = null
   }
 
   private sweep(): void {
@@ -136,11 +147,12 @@ export class World {
   }
 
   private dress(): void {
-    const { shell, lib } = this
-    if (!shell || !lib) return
+    const { shell, lib, map } = this
+    if (!shell || !lib || !map) return
     this.dressing = true
     const { lights, post } = this.view
-    void shell.dress(lib, { lights, post, shadows: lights.flashlight.castShadow }).finally(() => {
+    const dressed = shell.dress(lib, { lights, post, shadows: lights.flashlight.castShadow })
+    void dressed.then(() => (shell === this.shell ? this.stains.show(map) : undefined)).finally(() => {
       if (shell !== this.shell) return
       this.dressing = false
       this.sweep()

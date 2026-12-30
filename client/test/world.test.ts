@@ -17,7 +17,7 @@ let kit: AssetLibrary
 let scene: Scene
 let lights: MallLights
 let compile: (things: Object3D) => Promise<void>
-const view = () => ({ scene, lights, post: { compile: (things: Object3D) => compile(things) } })
+const view = () => ({ scene, lights, post: { compile: (things: Object3D) => compile(things) }, tier: 'high' as const })
 
 beforeAll(async () => {
   kit = await AssetLibrary.load('/assets/', ['kit'], { createLoader: async () => ({ loadAsync: loadCommittedPack }) })

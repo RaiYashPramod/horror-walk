@@ -5,7 +5,7 @@ The question to answer: **is it frightening, and do you want one more round?**
 **Before anyone plays, warn them: lights flicker hard, up to every 50 ms near the ghost, there is a loud jump
 scare with blood when it catches you, and nothing announces it.** Anyone with photosensitive epilepsy, or who is
 bothered by strobing, should sit this out. **Reduce intensity**, on the first screen and in the menu, makes the
-catch softer, keeps blood off the screen and has the lamps dim and swell slowly instead of flickering. The catch
+catch softer, keeps blood off the screen and the walls, and has the lamps dim and swell slowly instead of flickering. The catch
 still comes without notice.
 
 ## The game
